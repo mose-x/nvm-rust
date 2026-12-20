@@ -185,10 +185,13 @@ brew install mose-x/tap/nvm-rust
 按已发布的 release 资源重写版本号并重算全部 `sha256`，不会像放在本仓库里的副本那样
 慢慢落后于 release。
 
-Homebrew 7 会拒绝加载未信任第三方 tap 的**任何**条目，上面的全限定名也不例外，所以
-`brew trust mose-x/tap` 要放在最前面。它是幂等的，而且不要求 tap 已经存在，因此这个
-顺序在从没见过该 tap 的机器上同样成立。Homebrew 6 只对短名（`brew install nvm-rust`）
-要求信任；两者都可以用 `brew untrust mose-x/tap` 撤销。
+Homebrew 7 对第三方 tap 设有信任门槛，所以 `brew trust mose-x/tap` 要放在最前面。
+它是幂等的，而且不要求 tap 已经存在，因此这个顺序在从没见过该 tap 的机器上同样成立。
+tap 未信任时，短名（`brew install nvm-rust`）会被直接拒绝；上面的全限定名则宽松一些：
+当前的 Homebrew 7（7.0.21 实测）会当场信任该 formula —— 打印
+`Trusted formula mose-x/tap/nvm-rust` 后继续安装，交互终端下会先询问确认。不过事先
+信任整个 tap 还能顺带覆盖短名、cask 和升级，所以仍推荐把它作为第一步。信任可以用
+`brew untrust mose-x/tap` 撤销。
 
 信任状态按用户记录在 `~/.homebrew/trust.json`（设置了 `$XDG_CONFIG_HOME` 时是
 `$XDG_CONFIG_HOME/homebrew/trust.json`），不在 tap 目录里，所以 `brew untap`/`brew tap`

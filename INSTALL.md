@@ -8,8 +8,8 @@ that file — online or fully offline.
 
 Rather not handle archives at all? Use the one-liner installer
 ([README → Quick Start](README.md#quick-start)), or Homebrew on macOS /
-Linux: `brew trust mose-x/tap` first — Homebrew 7 refuses an untrusted tap —
-then `brew install mose-x/tap/nvm-rust`
+Linux: `brew trust mose-x/tap` first — Homebrew 7 gates third-party taps on
+trust — then `brew install mose-x/tap/nvm-rust`
 ([README → Homebrew](README.md#homebrew-macos--linux)).
 
 ## What is inside the archive
