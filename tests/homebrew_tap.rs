@@ -12,9 +12,11 @@
 //! These tests pin that decision down. They fail if a formula copy comes back,
 //! and if either README stops documenting an install path that actually works:
 //! `brew trust mose-x/tap` first, then `brew tap`, then the fully qualified
-//! `mose-x/tap/nvm-rust`. Homebrew 7 refuses every entry of an untrusted tap,
-//! the fully qualified name included, so trusting is no longer just a hint for
-//! short-name users and its position in the block matters.
+//! `mose-x/tap/nvm-rust`. Homebrew 7 gates third-party taps on trust: the short
+//! form is refused while the tap is untrusted, while current 7.x (verified on
+//! 7.0.21) trusts the fully qualified formula on the fly. Trusting first stays
+//! the documented order because it also covers the short form, casks and
+//! upgrades.
 
 use std::fs;
 use std::path::Path;
@@ -136,10 +138,9 @@ fn readmes_explain_the_homebrew_trust_requirement() {
             section.contains("mose-x/homebrew-tap"),
             "{name} must link the tap repo that now owns the formula"
         );
-        // Homebrew 7 requires trust for the fully qualified name too, and the
-        // record is per user rather than per tap checkout. Both facts have to be
-        // spelled out, or readers assume one `brew trust` covers every install
-        // form and every machine.
+        // Homebrew 7 gates third-party taps on trust, and the record is per
+        // user rather than per tap checkout. Both facts have to be spelled
+        // out, or readers assume one `brew trust` covers every machine.
         for fact in ["Homebrew 7", "trust.json"] {
             assert!(
                 section.contains(fact),
@@ -176,8 +177,10 @@ fn readmes_trust_the_tap_before_installing() {
 }
 
 /// The archive install guides name Homebrew as the no-archive alternative, so
-/// they inherit the trap the READMEs document: under Homebrew 7 a bare
-/// `brew install mose-x/tap/nvm-rust` is refused until the tap is trusted.
+/// they keep the order the READMEs recommend: `brew trust mose-x/tap` before the
+/// fully qualified install. Current Homebrew 7 (verified on 7.0.21) would trust
+/// the formula on the fly, but explicit trust also covers the short form and
+/// casks, so the guides must not drop the step.
 ///
 /// The anchors are literal because GitHub slugs the two headings differently —
 /// it drops the full-width parentheses of the Chinese one without leaving a
@@ -210,6 +213,33 @@ fn install_guides_trust_the_tap_too() {
             content.contains(&format!("]({readme}#{anchor})")),
             "{guide} must point at the Homebrew section of {readme}, which is \
              where the trust requirement and its per-user scope are explained"
+        );
+    }
+}
+
+/// Homebrew 7.0.21 does not refuse the fully qualified install from an
+/// untrusted tap: it trusts the formula on the fly (observed in a clean macOS
+/// VM — `Trusted formula mose-x/tap/nvm-rust`, then a successful install) and
+/// only refuses the short form. The READMEs must describe that split instead
+/// of the old "refuses any entry" claim, and name the version the behaviour
+/// was verified on.
+#[test]
+fn readmes_describe_the_trust_gate_as_it_actually_behaves() {
+    for (name, section) in homebrew_sections() {
+        assert!(
+            section.contains("Trusted formula mose-x/tap/nvm-rust"),
+            "{name} must show the on-the-fly trust message Homebrew 7 prints \
+             for a fully qualified install from an untrusted tap"
+        );
+        assert!(
+            section.contains("7.0.21"),
+            "{name} must name the Homebrew version the behaviour was verified on"
+        );
+        assert!(
+            !section.contains("refuses to load *any* entry")
+                && !section.contains("拒绝加载未信任第三方 tap 的**任何**条目"),
+            "{name} must not claim the fully qualified install is refused: \
+             Homebrew 7.0.21 trusts it on the fly"
         );
     }
 }

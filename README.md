@@ -191,12 +191,15 @@ Installs the prebuilt binary of the latest release. The formula lives in
 workflow rewrites the version and recomputes every `sha256` from the published
 release assets, so it cannot drift the way a copy inside this repo did.
 
-Homebrew 7 refuses to load *any* entry of an untrusted third-party tap, the
-fully qualified name above included, which is why `brew trust mose-x/tap` comes
-first. It is idempotent and does not need the tap to exist yet, so that order is
-also correct on a machine that has never seen it. Homebrew 6 only required trust
-for the short form (`brew install nvm-rust`); `brew untrust mose-x/tap` undoes it
-on either.
+Homebrew 7 gates third-party taps on trust, which is why `brew trust mose-x/tap`
+comes first. It is idempotent and does not need the tap to exist yet, so that
+order is also correct on a machine that has never seen it. While the tap is
+untrusted, the short form (`brew install nvm-rust`) is refused outright. The
+fully qualified form above is gentler: current Homebrew 7 (verified on 7.0.21)
+trusts the formula on the fly — it prints `Trusted formula mose-x/tap/nvm-rust`
+and installs, asking for confirmation first on an interactive terminal. Trusting
+the whole tap up front still pays off: it covers the short form, casks and
+upgrades too. `brew untrust mose-x/tap` undoes the trust.
 
 Trust is recorded per user in `~/.homebrew/trust.json`
 (`$XDG_CONFIG_HOME/homebrew/trust.json` when that is set), not inside the tap, so
