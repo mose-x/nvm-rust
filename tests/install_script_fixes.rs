@@ -95,7 +95,8 @@ fn o4_completion_install_strips_stale_fragments() {
 /// user PATH, not just the profile.
 #[test]
 fn b12_ps1_uninstall_cleans_user_path() {
-    let s = read("install.ps1");
+    // install.ps1 checks out CRLF on Windows — normalize before counting.
+    let s = read("install.ps1").replace(char::from(13), "");
     assert!(
         s.contains("function Clean-UserPath"),
         "install.ps1 must define Clean-UserPath (B12)"

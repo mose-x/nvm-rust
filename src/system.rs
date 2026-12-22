@@ -644,8 +644,10 @@ fn import_nodejs_release_keys() -> bool {
 ///
 /// Returns `Ok(SkippedNoGpg)` only when the `gpg` binary is missing — the
 /// caller may continue in that case (checksum verification still ran). A
-/// `SkippedKeyImport` status means keyserver import failed: the signature
-/// was NOT verified, so the caller should abort. `Failed` means gpg ran and
+/// `SkippedKeyImport` status means the signing key is unavailable (import
+/// failed / key rotation): the signature was NOT verified, but the checksum
+/// passed, so the caller warns and continues (B7 policy — same treatment as
+/// `SkippedNoGpg`). `Failed` means gpg ran and
 /// explicitly rejected the signature. Any network/HTTP failure fetching
 /// `.sig` is an `Err` — a previous version returned `SkippedNoSig` for
 /// those, which let a MITM drop the `.sig` request and ship an unsigned
