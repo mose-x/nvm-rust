@@ -532,46 +532,64 @@ mod tests {
         );
     }
 
-    // Dir cleanup script: waits for the PID, then `rd /s /q` the quoted
-    // directory, then deletes itself. CRLF line endings required by cmd.
+    // Dir cleanup script (PowerShell since the B11 fix): bounded wait for
+    // our own PID, recursive removal, self-delete. The old cmd
+    // `tasklist | find` loop hung forever in the detached context.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_dir_waits_then_removes() {
         let target = std::path::PathBuf::from(r"C:\Users\someone\.nvm.rust");
         let script = super::build_cleanup_script(4242, &target, true);
-        assert!(script.starts_with("@echo off\r\n"));
-        assert!(script.contains(":wait"), "needs the wait loop label");
         assert!(
-            script.contains("tasklist /FI \"PID eq 4242\""),
-            "must wait for our own PID"
+            script.contains("Wait-Process -Id 4242 -Timeout 60"),
+            "must wait for our own PID with a hard timeout"
         );
         assert!(
-            script.contains(r#"rd /s /q "C:\Users\someone\.nvm.rust""#),
-            "must remove the directory quoted"
+            script.contains(
+                r#"Remove-Item -LiteralPath 'C:\Users\someone\.nvm.rust' -Recurse -Force"#
+            ),
+            "must remove the directory recursively"
         );
-        assert!(script.contains("del /q \"%~f0\""), "must self-delete");
-        // `timeout` breaks under redirected stdin — must use ping to sleep.
-        assert!(script.contains("ping -n 2 127.0.0.1"));
-        assert!(!script.contains("timeout /t"));
+        assert!(
+            script.contains("$MyInvocation.MyCommand.Path"),
+            "must self-delete"
+        );
+        assert!(
+            !script.contains("tasklist"),
+            "the hanging cmd loop must not come back"
+        );
+        assert!(!script.contains("goto wait"));
     }
 
-    // File cleanup script (uninstall --self path) uses `del /q`, not `rd`.
+    // File cleanup script (uninstall --self path) removes a single file,
+    // not recursively.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_file_uses_del() {
         let target = std::path::PathBuf::from(r"C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete");
         let script = super::build_cleanup_script(7, &target, false);
-        assert!(script.contains(r#"del /q "C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete""#));
-        assert!(!script.contains("rd /s /q"));
+        assert!(script.contains(
+            r#"Remove-Item -LiteralPath 'C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete' -Force"#
+        ));
+        assert!(
+            !script.contains("-Recurse"),
+            "file cleanup must not be recursive"
+        );
     }
 
-    // Paths containing spaces must stay quoted end-to-end.
+    // Paths containing spaces (and single quotes) must stay safely quoted.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_quotes_paths_with_spaces() {
         let target = std::path::PathBuf::from(r"C:\My Projects\nvm dir");
         let script = super::build_cleanup_script(1, &target, true);
-        assert!(script.contains(r#"rd /s /q "C:\My Projects\nvm dir""#));
+        assert!(script.contains(r#"Remove-Item -LiteralPath 'C:\My Projects\nvm dir'"#));
+        let tricky = std::path::PathBuf::from(r"C:\it's here\nvm");
+        let script2 = super::build_cleanup_script(1, &tricky, true);
+        assert!(
+            script2.contains(r#"Remove-Item -LiteralPath 'C:\it''s here\nvm'"#),
+            "single quotes must be doubled for PowerShell: {script2}"
+        );
     }
 
     // rename_locked moves the file to `*.pending-delete`, replacing any
