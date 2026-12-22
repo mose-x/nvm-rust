@@ -507,6 +507,7 @@ function Uninstall-Self {
         }
     }
     Clean-ShellConfig
+    Clean-UserPath
 
     Write-Success "nvm uninstalled. Node versions preserved at $nvmDir"
     Write-Info "Reinstall: irm https://raw.githubusercontent.com/mose-x/nvm-rust/main/install.ps1 | iex"
@@ -534,8 +535,21 @@ function Uninstall-All {
         }
     }
     Clean-ShellConfig
+    Clean-UserPath
 
     Write-Success "nvm and all Node versions uninstalled."
+}
+
+function Clean-UserPath {
+    # Remove nvm entries from the user PATH so uninstall does not leave
+    # dangling shims/bin directories shadowing future commands.
+    $p = [Environment]::GetEnvironmentVariable('PATH','User')
+    if (-not $p) { return }
+    $np = ($p.Split(';') | Where-Object { $_ -and ($_ -notlike '*nvm.rust*') }) -join ';'
+    if ($np -ne $p) {
+        [Environment]::SetEnvironmentVariable('PATH',$np,'User')
+        Write-Info "User PATH cleaned of nvm entries"
+    }
 }
 
 function Clean-ShellConfig {
@@ -543,7 +557,7 @@ function Clean-ShellConfig {
     if (-not (Test-Path $profilePath)) { return }
     Copy-Item $profilePath "$profilePath.bak" -Force -ErrorAction SilentlyContinue
     $content = Get-Content $profilePath
-    $filtered = $content | Where-Object { $_ -notmatch "nvm\.rust|nvm\.sh|nvm-rs|NVM_HOME" }
+    $filtered = $content | Where-Object { $_ -notmatch "nvm\.rust|nvm\.sh|nvm-rs|NVM_HOME|_nvm|NVM Rust" }
     $filtered | Set-Content $profilePath
     Write-Info "Shell config cleaned: $profilePath"
 }

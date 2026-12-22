@@ -236,6 +236,11 @@ install_completion() {
                 info "zsh completion already configured"
                 return 0
             fi
+            # Strip stale completion fragments left behind by older
+            # uninstallers (the fpath line was removed but the marker and
+            # autoload lines survived). Without this, every reinstall
+            # appended another duplicate block.
+            grep -Ev '^# nvm-rs completion|^autoload -Uz _nvm' "$shell_profile" > "${shell_profile}.tmp" 2>/dev/null && mv "${shell_profile}.tmp" "$shell_profile" || rm -f "${shell_profile}.tmp"
             # Bootstrap compinit if missing (filter comment lines first —
             # a `# no compinit` comment must not fool the check).
             local prepend_compinit=""
@@ -271,7 +276,9 @@ create_shims() {
     # (node/npm/npx/corepack/pnpm/pnpx/yarn/yarnpkg) with path traversal
     # protection and Windows cmd.exe metacharacter rejection.
     if [ -x "$nvm_bin" ]; then
-        "$nvm_bin" refresh >/dev/null 2>&1 || true
+        if ! "$nvm_bin" refresh >/dev/null 2>&1; then
+            warn "nvm refresh failed — on macOS this usually means the binary was blocked (try: codesign --force --sign - ${nvm_bin})"
+        fi
         return
     fi
 
@@ -314,6 +321,21 @@ SHIM_EOF
 # left alone. This is a no-op on Linux and on the `curl | bash` path (curl
 # never sets quarantine). Failure is non-fatal — the files are already in
 # place, so warn with the manual command instead of aborting the install.
+# macOS 15+ AMFI SIGKILLs downloaded binaries that are only linker-signed
+# (adhoc, no CMS blob) even after com.apple.quarantine is cleared. Re-sign
+# adhoc with a proper CMS blob so the installed binary can exec. codesign
+# ships with macOS (/usr/bin/codesign), no CLT required.
+resign_macos_binary() {
+    [ "$(uname -s)" = "Darwin" ] || return 0
+    command -v codesign >/dev/null 2>&1 || return 0
+    local target
+    for target in "$@"; do
+        [ -f "$target" ] || continue
+        codesign --force --sign - "$target" 2>/dev/null || \
+            warn "codesign re-sign failed for ${target} — macOS may refuse to run it (run: codesign --force --sign - ${target})"
+    done
+}
+
 clear_quarantine() {
     [ "$(uname -s)" = "Darwin" ] || return 0
     command -v xattr >/dev/null 2>&1 || return 0
@@ -376,7 +398,7 @@ main() {
         info "URL: $download_url"
 
         tmp_dir=$(mktemp -d)
-        trap 'rm -rf "$tmp_dir"' EXIT
+        trap 'rm -rf "${tmp_dir:-}"' EXIT
 
         local archive_path="${tmp_dir}/${archive}"
         if ! download_file "$download_url" "$archive_path"; then
@@ -464,6 +486,7 @@ main() {
     # Drop any Gatekeeper quarantine inherited from a browser-downloaded
     # release archive (the offline install path). No-op on other platforms.
     clear_quarantine "/usr/local/bin/${BINARY_NAME}" "${INSTALL_DIR}" "${shell_dir}"
+    resign_macos_binary "/usr/local/bin/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
 
     # Detect shell and add to PATH
     local shell_profile=""
@@ -634,7 +657,7 @@ clean_shell_config() {
     esac
     [ -f "$profile" ] || return 0
     cp "$profile" "${profile}.bak" 2>/dev/null || true
-    grep -Ev "nvm\.rust|nvm\.sh|nvm-rs|NVM_HOME" "$profile" > "${profile}.tmp" 2>/dev/null && mv "${profile}.tmp" "$profile" || rm -f "${profile}.tmp"
+    grep -Ev "nvm\.rust|nvm\.sh|nvm-rs|NVM_HOME|_nvm|NVM Rust" "$profile" > "${profile}.tmp" 2>/dev/null && mv "${profile}.tmp" "$profile" || rm -f "${profile}.tmp"
     info "Shell config cleaned: $profile"
 }
 

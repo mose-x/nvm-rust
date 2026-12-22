@@ -247,6 +247,7 @@ sudo cp target/release/nvm /usr/local/bin/
 | `Failed to get latest version` | GitHub API 限频（60次/小时） | `NVM_VERSION=v2.1.2 ... \| bash` |
 | 下载慢/超时 | 到 GitHub 网络慢 | `GITHUB_MIRROR=ghproxy` 或 `export https_proxy=...` |
 | `curl: command not found` | 未安装 curl | 用 `wget` 或 `brew install curl` |
+| 一键安装退出码 0 但没装上 | `curl … \| bash` 中 curl 失败（如 ghproxy.com TLS 抖动）时 bash 读到空输入也退出 0 | 先单独验证 curl：`curl -fsSL <url> -o install.sh && bash install.sh`；镜像不稳时去掉 `GITHUB_MIRROR` 重试 |
 | macOS 提示「无法打开，因为它来自身份不明的开发者」 | 浏览器下载带 `com.apple.quarantine`，且发布产物未签名 | `xattr -dr com.apple.quarantine $(command -v nvm)`，或改用 `curl -fsSL ... \| bash` 重装 |
 
 ## Shell 集成
