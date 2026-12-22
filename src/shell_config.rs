@@ -189,6 +189,12 @@ fn strip_nvm_lines(content: &str, nvm_dir_str: &str) -> String {
                 // temp dir baked in — those must go on cleanup too).
                 || l.contains("nvm.psm1")
                 || l.contains("nvm.sh")
+                // Completion fragments written by install.sh: the marker
+                // comment and the zsh autoload line carry no path, so the
+                // nvm.rust match above misses them (left dangling autoloads
+                // and duplicate blocks on reinstall).
+                || l.contains("# nvm-rs")
+                || (l.contains("autoload") && l.contains("_nvm"))
                 || (l.starts_with("export PATH=") && l.contains(nvm_dir_str))
                 || (l.starts_with("$env:PATH") && l.contains(nvm_dir_str)))
         })
@@ -472,6 +478,34 @@ pub fn rc_has_version_specific_path() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    // ---- B10/B13: completion fragments must be stripped on cleanup ----
+
+    #[test]
+    fn strip_removes_completion_fragments() {
+        let content =
+            "export KEEP=1\n# nvm-rs completion\nautoload -Uz _nvm\n# NVM Rust\nexport OTHER=2\n";
+        let out = super::strip_nvm_lines(content, "/home/u/.nvm.rust");
+        assert!(out.contains("export KEEP=1"));
+        assert!(out.contains("export OTHER=2"));
+        assert!(
+            !out.contains("_nvm"),
+            "autoload _nvm must be stripped: {out}"
+        );
+        assert!(
+            !out.contains("# nvm-rs"),
+            "completion marker must be stripped: {out}"
+        );
+        assert!(!out.contains("# NVM Rust"));
+    }
+
+    #[test]
+    fn strip_keeps_unrelated_autoload() {
+        let content = "autoload -Uz compinit && compinit\nautoload -Uz _other\n";
+        let out = super::strip_nvm_lines(content, "/home/u/.nvm.rust");
+        assert!(out.contains("compinit"));
+        assert!(out.contains("_other"));
+    }
+
     use super::*;
 
     /// A temp root that outlives every test in this binary.

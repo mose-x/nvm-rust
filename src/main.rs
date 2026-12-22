@@ -223,7 +223,7 @@ fn main() -> Result<()> {
                 save,
                 use_on_cd,
             } => commands::use_version(version.as_deref(), install_if_missing, save, use_on_cd),
-            Commands::List => commands::list_versions(),
+            Commands::List { lts } => commands::list_versions(lts),
             Commands::Remote {
                 lts,
                 lts_old,
@@ -237,11 +237,12 @@ fn main() -> Result<()> {
                 latest,
                 self_uninstall,
                 all,
+                yes,
             } => {
                 if self_uninstall {
-                    commands::uninstall_self()
+                    commands::uninstall_self(yes)
                 } else if all {
-                    commands::uninstall_all()
+                    commands::uninstall_all(yes)
                 } else {
                     match (version, lts, latest) {
                         (Some(v), false, false) => commands::uninstall(&v),

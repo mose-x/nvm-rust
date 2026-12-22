@@ -148,9 +148,12 @@ pub fn uninstall(version: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn list_versions() -> Result<()> {
+pub fn list_versions(lts_only: bool) -> Result<()> {
     let current = get_current_version()?;
     let mut versions = get_installed_versions();
+    if lts_only {
+        versions.retain(|v| crate::lts::is_lts_version(v));
+    }
 
     if versions.is_empty() {
         println!();

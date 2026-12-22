@@ -39,10 +39,13 @@ fn is_system_bin_ours(user_bin: &std::path::Path, system_bin: &std::path::Path) 
 
 #[cfg(windows)]
 const PENDING_DELETE_SUFFIX: &str = ".pending-delete";
-/// CREATE_NO_WINDOW | DETACHED_PROCESS — the cleanup cmd must never show a
-/// console window to the user.
+/// CREATE_NO_WINDOW only — the cleanup process must never show a console
+/// window, but must KEEP a (hidden) console. `DETACHED_PROCESS` cannot be
+/// combined with CREATE_NO_WINDOW (MSDN) and in practice powershell.exe
+/// started with the combination silently does nothing (verified in a VM:
+/// process spawns, exits without running the script).
 #[cfg(windows)]
-const CLEANUP_SPAWN_FLAGS: u32 = 0x0800_0000 | 0x0000_0008;
+const CLEANUP_SPAWN_FLAGS: u32 = 0x0800_0000;
 
 /// Batch script that waits for `pid` to exit, then deletes `target`
 /// (directory when `is_dir`, single file otherwise) and removes itself.
@@ -50,21 +53,23 @@ const CLEANUP_SPAWN_FLAGS: u32 = 0x0800_0000 | 0x0000_0008;
 /// stdin is redirected (which it is for a detached process).
 #[cfg(windows)]
 fn build_cleanup_script(pid: u32, target: &std::path::Path, is_dir: bool) -> String {
+    // PowerShell instead of cmd: the old `tasklist | find` wait loop hung
+    // forever in the detached (no-console) context — find.exe never received
+    // EOF on the pipe, so the removal never ran while uninstall claimed
+    // success. Wait-Process has a hard timeout and Remove-Item handles
+    // junctions/reparse points without following them.
+    let target_ps = target.display().to_string().replace('\'', "''");
     let remove_cmd = if is_dir {
-        format!("rd /s /q \"{}\"", target.display())
+        format!(
+            "Remove-Item -LiteralPath '{target_ps}' -Recurse -Force -ErrorAction SilentlyContinue"
+        )
     } else {
-        format!("del /q \"{}\"", target.display())
+        format!("Remove-Item -LiteralPath '{target_ps}' -Force -ErrorAction SilentlyContinue")
     };
     format!(
-        "@echo off\r\n\
-         :wait\r\n\
-         tasklist /FI \"PID eq {pid}\" /NH 2>nul | find \"{pid} \" >nul\r\n\
-         if not errorlevel 1 (\r\n\
-         \x20   ping -n 2 127.0.0.1 >nul\r\n\
-         \x20   goto wait\r\n\
-         )\r\n\
+        "try {{ Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue }} catch {{}}\r\n\
          {remove_cmd}\r\n\
-         del /q \"%~f0\"\r\n",
+         Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n"
     )
 }
 
@@ -73,7 +78,7 @@ fn build_cleanup_script(pid: u32, target: &std::path::Path, is_dir: bool) -> Str
 #[cfg(windows)]
 fn schedule_cleanup(target: &std::path::Path, is_dir: bool) -> bool {
     let script = build_cleanup_script(std::process::id(), target, is_dir);
-    let script_path = std::env::temp_dir().join(format!("nvm-cleanup-{}.cmd", std::process::id()));
+    let script_path = std::env::temp_dir().join(format!("nvm-cleanup-{}.ps1", std::process::id()));
     if fs::write(&script_path, script).is_err() {
         return false;
     }
@@ -81,14 +86,37 @@ fn schedule_cleanup(target: &std::path::Path, is_dir: bool) -> bool {
         return false;
     };
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("cmd.exe")
-        .args(["/c", script_str])
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_str,
+        ])
         .creation_flags(CLEANUP_SPAWN_FLAGS)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .is_ok()
+}
+
+/// B12: strip nvm entries from the user PATH on uninstall. install.ps1 adds
+/// `.nvm.rust\shims` and `.nvm.rust\bin`; leaving them behind points PATH at
+/// deleted dirs and lets stale shims shadow future commands.
+#[cfg(windows)]
+fn clean_windows_user_path() {
+    let ps = "$p = [Environment]::GetEnvironmentVariable('PATH','User'); \
+              if ($p) { \
+                  $n = ($p.Split(';') | Where-Object { $_ -and ($_ -notlike '*nvm.rust*') }) -join ';'; \
+                  if ($n -ne $p) { [Environment]::SetEnvironmentVariable('PATH',$n,'User') } \
+              }";
+    let _ = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", ps])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// `current_exe()` may carry a `\\?\` prefix; strip it so path-prefix
@@ -219,18 +247,20 @@ pub fn unload() -> Result<()> {
 /// Remove nvm itself: binary, nvm.sh, shims, shell config.
 /// Keeps all installed Node versions, config.json, alias.json, cache, completions.
 /// Requires y/N confirmation from stdin.
-pub fn uninstall_self() -> Result<()> {
+pub fn uninstall_self(yes: bool) -> Result<()> {
     let nvm_dir = get_nvm_dir();
     let nvm_dir_str = nvm_dir.display().to_string();
 
-    // Confirmation
-    print!("{} ", T("uninstall_self_confirm"));
-    std::io::stdout().flush().ok();
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
-    if !input.trim().eq_ignore_ascii_case("y") {
-        println!("{}", T("uninstall_cancelled"));
-        return Ok(());
+    // Confirmation (skipped with --yes for scripts / non-interactive use)
+    if !yes {
+        print!("{} ", T("uninstall_self_confirm"));
+        std::io::stdout().flush().ok();
+        let mut input = String::new();
+        std::io::stdin().read_line(&mut input)?;
+        if !input.trim().eq_ignore_ascii_case("y") {
+            println!("{}", T("uninstall_cancelled"));
+            return Ok(());
+        }
     }
 
     // Remove shims
@@ -253,6 +283,8 @@ pub fn uninstall_self() -> Result<()> {
 
     // Clean shell config
     crate::config::remove_from_shell_config()?;
+    #[cfg(windows)]
+    clean_windows_user_path();
 
     // Remove nvm.sh
     let nvm_sh = nvm_dir.join("bin").join("nvm.sh");
@@ -313,22 +345,26 @@ pub fn uninstall_self() -> Result<()> {
 /// Remove everything: nvm binary, nvm.sh, shims, all Node versions,
 /// config.json, alias.json, cache, completions, shell config.
 /// Requires y/N confirmation from stdin.
-pub fn uninstall_all() -> Result<()> {
+pub fn uninstall_all(yes: bool) -> Result<()> {
     let nvm_dir = get_nvm_dir();
 
-    // Confirmation
-    print!("{} ", T("uninstall_all_confirm"));
-    std::io::stdout().flush().ok();
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
-    if !input.trim().eq_ignore_ascii_case("y") {
-        println!("{}", T("uninstall_cancelled"));
-        return Ok(());
+    // Confirmation (skipped with --yes for scripts / non-interactive use)
+    if !yes {
+        print!("{} ", T("uninstall_all_confirm"));
+        std::io::stdout().flush().ok();
+        let mut input = String::new();
+        std::io::stdin().read_line(&mut input)?;
+        if !input.trim().eq_ignore_ascii_case("y") {
+            println!("{}", T("uninstall_cancelled"));
+            return Ok(());
+        }
     }
 
     // Clean shell config first (before removing nvm dir, so remove_from_shell_config
     // can still read the nvm dir path for stripping)
     crate::config::remove_from_shell_config()?;
+    #[cfg(windows)]
+    clean_windows_user_path();
 
     // Remove /usr/local/bin/nvm — only if it's provably ours: the user-dir
     // copy must be a symlink pointing to it (EDR-safe layout). Must check
@@ -383,6 +419,63 @@ pub fn uninstall_all() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    // ---- B11: background cleanup must not use the hanging cmd pipeline ----
+
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_script_uses_powershell_wait_with_timeout() {
+        let s = super::build_cleanup_script(
+            1234,
+            std::path::Path::new("C:\\Users\\u\\.nvm.rust"),
+            true,
+        );
+        assert!(
+            s.contains("Wait-Process -Id 1234 -Timeout 60"),
+            "hard timeout required: {s}"
+        );
+        assert!(
+            s.contains("Remove-Item -LiteralPath"),
+            "removal required: {s}"
+        );
+        assert!(
+            !s.contains("tasklist"),
+            "the hanging tasklist|find loop must not come back"
+        );
+        assert!(!s.contains("goto wait"));
+    }
+
+    // ---- B8: --yes skips the prompt and really removes (no stdin) ----
+
+    #[test]
+    fn uninstall_all_yes_removes_dir_without_stdin() {
+        let _lock = crate::system::ENV_TESTS_MUTEX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::TempDir::new().expect("home");
+        let nvm = home.path().join(".nvm.rust");
+        std::fs::create_dir_all(nvm.join("bin")).expect("bin");
+        std::fs::write(nvm.join("bin").join("nvm"), b"x").expect("binary");
+        std::fs::create_dir_all(nvm.join("v20.0.0")).expect("version");
+        let saved_home = std::env::var_os("HOME");
+        let saved_nvm = std::env::var_os("NVM_DIR");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("NVM_DIR", &nvm);
+        let result = super::uninstall_all(true);
+        match saved_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        match saved_nvm {
+            Some(v) => std::env::set_var("NVM_DIR", v),
+            None => std::env::remove_var("NVM_DIR"),
+        }
+        result.expect("uninstall_all(yes) must succeed");
+        assert!(
+            !nvm.exists(),
+            "--yes must remove the whole nvm dir without prompting"
+        );
+    }
+
     // EDR-safe layout: user_bin is a symlink to system_bin → ours.
     #[cfg(unix)]
     #[test]
@@ -442,46 +535,78 @@ mod tests {
         );
     }
 
-    // Dir cleanup script: waits for the PID, then `rd /s /q` the quoted
-    // directory, then deletes itself. CRLF line endings required by cmd.
+    // DETACHED_PROCESS must NOT be set: combined with CREATE_NO_WINDOW it is
+    // invalid per MSDN, and a detached powershell.exe silently never runs the
+    // cleanup script (VM-verified). B11 regression.
+    #[cfg(windows)]
+    #[test]
+    fn test_cleanup_spawn_flags_do_not_detach() {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        assert_eq!(
+            super::CLEANUP_SPAWN_FLAGS & DETACHED_PROCESS,
+            0,
+            "DETACHED_PROCESS breaks powershell.exe cleanup (B11)"
+        );
+    }
+
+    // Dir cleanup script (PowerShell since the B11 fix): bounded wait for
+    // our own PID, recursive removal, self-delete. The old cmd
+    // `tasklist | find` loop hung forever in the detached context.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_dir_waits_then_removes() {
         let target = std::path::PathBuf::from(r"C:\Users\someone\.nvm.rust");
         let script = super::build_cleanup_script(4242, &target, true);
-        assert!(script.starts_with("@echo off\r\n"));
-        assert!(script.contains(":wait"), "needs the wait loop label");
         assert!(
-            script.contains("tasklist /FI \"PID eq 4242\""),
-            "must wait for our own PID"
+            script.contains("Wait-Process -Id 4242 -Timeout 60"),
+            "must wait for our own PID with a hard timeout"
         );
         assert!(
-            script.contains(r#"rd /s /q "C:\Users\someone\.nvm.rust""#),
-            "must remove the directory quoted"
+            script.contains(
+                r#"Remove-Item -LiteralPath 'C:\Users\someone\.nvm.rust' -Recurse -Force"#
+            ),
+            "must remove the directory recursively"
         );
-        assert!(script.contains("del /q \"%~f0\""), "must self-delete");
-        // `timeout` breaks under redirected stdin — must use ping to sleep.
-        assert!(script.contains("ping -n 2 127.0.0.1"));
-        assert!(!script.contains("timeout /t"));
+        assert!(
+            script.contains("$MyInvocation.MyCommand.Path"),
+            "must self-delete"
+        );
+        assert!(
+            !script.contains("tasklist"),
+            "the hanging cmd loop must not come back"
+        );
+        assert!(!script.contains("goto wait"));
     }
 
-    // File cleanup script (uninstall --self path) uses `del /q`, not `rd`.
+    // File cleanup script (uninstall --self path) removes a single file,
+    // not recursively.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_file_uses_del() {
         let target = std::path::PathBuf::from(r"C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete");
         let script = super::build_cleanup_script(7, &target, false);
-        assert!(script.contains(r#"del /q "C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete""#));
-        assert!(!script.contains("rd /s /q"));
+        assert!(script.contains(
+            r#"Remove-Item -LiteralPath 'C:\Users\x\.nvm.rust\bin\nvm.exe.pending-delete' -Force"#
+        ));
+        assert!(
+            !script.contains("-Recurse"),
+            "file cleanup must not be recursive"
+        );
     }
 
-    // Paths containing spaces must stay quoted end-to-end.
+    // Paths containing spaces (and single quotes) must stay safely quoted.
     #[cfg(windows)]
     #[test]
     fn test_cleanup_script_quotes_paths_with_spaces() {
         let target = std::path::PathBuf::from(r"C:\My Projects\nvm dir");
         let script = super::build_cleanup_script(1, &target, true);
-        assert!(script.contains(r#"rd /s /q "C:\My Projects\nvm dir""#));
+        assert!(script.contains(r#"Remove-Item -LiteralPath 'C:\My Projects\nvm dir'"#));
+        let tricky = std::path::PathBuf::from(r"C:\it's here\nvm");
+        let script2 = super::build_cleanup_script(1, &tricky, true);
+        assert!(
+            script2.contains(r#"Remove-Item -LiteralPath 'C:\it''s here\nvm'"#),
+            "single quotes must be doubled for PowerShell: {script2}"
+        );
     }
 
     // rename_locked moves the file to `*.pending-delete`, replacing any

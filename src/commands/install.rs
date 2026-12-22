@@ -369,8 +369,20 @@ fn install_binary(
                 GpgStatus::SkippedOffline => println!("{}", T("gpg_offline").dimmed()),
                 GpgStatus::SkippedNoGpg => println!("{}", T("gpg_no_gpg").dimmed()),
                 GpgStatus::SkippedKeyImport => {
+                    // B7 policy: the SHA-256 checksum (fetched over HTTPS from
+                    // the same mirror) already passed. GPG is an *extra* trust
+                    // layer; an unavailable signing key (key rotation, no
+                    // keyserver coverage, UID-stripped keys that GnuPG >= 2.4
+                    // refuses to import) must not turn every install into a
+                    // false "tampering" abort. Warn and continue — exactly like
+                    // gpg being absent (SkippedNoGpg). A genuine signature
+                    // rejection (GpgStatus::Failed) still aborts below.
                     println!("{}", T("gpg_key_import_failed").yellow().bold());
-                    anyhow::bail!("{}", T("gpg_key_import_failed_abort"));
+                    println!(
+                        "  {} {}",
+                        "⚠".yellow().bold(),
+                        T("gpg_key_import_continuing").yellow()
+                    );
                 }
                 GpgStatus::Failed => {
                     println!("{}", T("gpg_failed").red().bold());

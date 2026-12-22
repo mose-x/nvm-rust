@@ -12,7 +12,11 @@ use crate::i18n::{format_t, T};
 use crate::proxy::build_listing_client;
 
 pub const URI: &str = "https://nodejs.org/dist/";
-pub const MIRROR_URI: &str = "https://registry.npmmirror.com/-/binary/node/";
+// npmmirror's registry endpoint (registry.npmmirror.com/-/binary/node/) now
+// 302-redirects to this CDN, which serves JSON listings instead of HTML
+// autoindex. Point straight at the CDN and parse both formats (see
+// parse_listing_body) so `nvm mirror taobao` works again.
+pub const MIRROR_URI: &str = "https://cdn.npmmirror.com/binaries/node/";
 pub const IOJS_URI: &str = "https://iojs.org/dist/";
 /// The npm registry base URL. npm tarballs live here, distinct from the
 /// Node.js binary mirror (`config.mirror` only mirrors `nodejs.org/dist/`).
@@ -214,6 +218,60 @@ lazy_static::lazy_static! {
         std::sync::Mutex::new(std::collections::HashMap::new());
 }
 
+/// Parse a mirror directory listing. nodejs.org serves nginx-style HTML
+/// autoindex (`<pre><a href="v20.0.0/">`); JSON mirrors (npmmirror CDN)
+/// serve either an array of release objects (`{"version":"v20.0.0",...}`,
+/// the root index) or an array of file entries (`{"name":"node-...tar.xz"}`
+/// or plain strings). Support all three so one resolver works everywhere.
+pub(crate) fn parse_listing_body(body: &str) -> Vec<String> {
+    let trimmed = body.trim_start();
+    if trimmed.starts_with('[') {
+        if let Ok(serde_json::Value::Array(arr)) =
+            serde_json::from_str::<serde_json::Value>(trimmed)
+        {
+            let mut tags = Vec::new();
+            for entry in arr {
+                match &entry {
+                    serde_json::Value::String(s) => tags.push(s.clone()),
+                    serde_json::Value::Object(o) => {
+                        if let Some(serde_json::Value::String(name)) = o.get("name") {
+                            tags.push(name.clone());
+                        } else if let Some(serde_json::Value::String(ver)) = o.get("version") {
+                            tags.push(format!("{}/", ver));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return tags;
+        }
+    }
+    let fragment = Html::parse_document(body);
+    match Selector::parse("body pre a") {
+        Ok(selector) => fragment
+            .select(&selector)
+            .map(|element| element.inner_html())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Fetch `{u}index.json` as text (mirror-root fallback for JSON CDNs).
+fn fetch_index_json_at(u: &str) -> Result<String> {
+    let client = build_listing_client();
+    let resp = client
+        .get(format!("{}index.json", u))
+        .send()
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+    if !resp.status().is_success() {
+        anyhow::bail!(
+            "{}",
+            format_t("index_http_error", &[resp.status().to_string()])
+        );
+    }
+    resp.text().map_err(|e| anyhow::anyhow!("{}", e))
+}
+
 pub fn get_tags(u: &str) -> Result<Vec<String>> {
     // Cache hit: return a clone. The Vec is ~600 short strings; cloning is
     // negligible vs. a network fetch + HTML parse. Only successes are cached
@@ -232,31 +290,31 @@ pub fn get_tags(u: &str) -> Result<Vec<String>> {
         )
     })?;
 
-    if !response.status().is_success() {
+    let body = if response.status().is_success() {
+        response.text_with_charset("utf-8").map_err(|e| {
+            anyhow::anyhow!(
+                "{}",
+                format_t("fetch_versions_failed", &[format!("{} ({})", u, e)])
+            )
+        })?
+    } else {
+        String::new()
+    };
+
+    let mut tags = parse_listing_body(&body);
+    // JSON mirrors (npmmirror CDN) serve no directory listing at all — the
+    // root 404s but exposes index.json. Synthesize directory tags from it.
+    if tags.is_empty() {
+        if let Ok(idx_body) = fetch_index_json_at(u) {
+            tags = parse_listing_body(&idx_body);
+        }
+    }
+    if tags.is_empty() {
         anyhow::bail!(
             "{}",
-            format_t(
-                "fetch_versions_failed",
-                &[format!("{} (HTTP {})", u, response.status())]
-            )
+            format_t("fetch_versions_failed", &[format!("{} (no listing)", u)])
         );
     }
-
-    let body = response.text_with_charset("utf-8").map_err(|e| {
-        anyhow::anyhow!(
-            "{}",
-            format_t("fetch_versions_failed", &[format!("{} ({})", u, e)])
-        )
-    })?;
-
-    let fragment = Html::parse_document(&body);
-    let selector =
-        Selector::parse("body pre a").map_err(|_| anyhow::anyhow!("invalid selector for {}", u))?;
-
-    let tags: Vec<String> = fragment
-        .select(&selector)
-        .map(|element| element.inner_html())
-        .collect();
     // Cache the successful result (not failures — a transient network error
     // or HTTP non-2xx shouldn't persist for the process lifetime, since the
     // user may retry after fixing connectivity).
@@ -458,6 +516,8 @@ const NODEJS_RELEASE_KEY_IDS: &[&str] = &[
     "77984A986EBC2AA786BC0F66B01FBB92821C587A",
     "890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4",
     "C82FA3AE1CBEDC6BE46B9360C43CEC45C17AB93C",
+    // Node.js release key rotation (2026): signs current v20/v22/v24+ lines.
+    "CC68F5A3106FF448322E48ED27F5E38D5B0A215F",
 ];
 
 /// Keyservers tried (in order) when importing the Node.js release keys.
@@ -501,9 +561,78 @@ fn gpg_available() -> bool {
 /// Returns `true` if the import command reported success (which is also the
 /// case when the keys are already present). Best-effort: callers treat a
 /// `false` result as "try verifying anyway, the keys may already be there".
+/// Extract issuer key ids from `gpg --list-packets` output. Handles both the
+/// v4 fingerprint subpacket ("issuer fpr v4 <40 hex>") and the legacy key-id
+/// subpacket ("issuer key ID <16 hex>").
+fn parse_issuer_key_ids(list_packets_output: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in list_packets_output.lines() {
+        if let Some(pos) = line.find("issuer fpr v4 ") {
+            let rest = &line[pos + "issuer fpr v4 ".len()..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+            if id.len() == 40 {
+                ids.push(id);
+            }
+        } else if let Some(pos) = line.find("issuer key ID ") {
+            let rest = &line[pos + "issuer key ID ".len()..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+            if id.len() == 16 {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Fetch the exact key(s) that issued a signature, straight from the packet.
+/// Survives release-key rotation without a binary update.
+fn import_issuer_keys(sig_path: &Path) -> bool {
+    let out = match Command::new("gpg")
+        .env("LC_ALL", "C")
+        .arg("--batch")
+        .arg("--list-packets")
+        .arg(sig_path)
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return false,
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let ids = parse_issuer_key_ids(&text);
+    if ids.is_empty() {
+        return false;
+    }
+    for keyserver in NODEJS_KEYSERVERS {
+        let status = Command::new("gpg")
+            .env("LC_ALL", "C")
+            .arg("--batch")
+            .arg("--keyserver")
+            .arg(keyserver)
+            .arg("--keyserver-options")
+            .arg("timeout=30")
+            .arg("--recv-keys")
+            .args(&ids)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if let Ok(s) = status {
+            if s.success() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn import_nodejs_release_keys() -> bool {
     for keyserver in NODEJS_KEYSERVERS {
         let status = Command::new("gpg")
+            // Force English messages: the missing-key detection below matches
+            // "No public key", and a localized gpg (e.g. zh_CN "缺少公钥")
+            // would otherwise be misclassified as a tampered signature.
+            .env("LC_ALL", "C")
             .arg("--batch")
             .arg("--keyserver")
             .arg(keyserver)
@@ -538,8 +667,10 @@ fn import_nodejs_release_keys() -> bool {
 ///
 /// Returns `Ok(SkippedNoGpg)` only when the `gpg` binary is missing — the
 /// caller may continue in that case (checksum verification still ran). A
-/// `SkippedKeyImport` status means keyserver import failed: the signature
-/// was NOT verified, so the caller should abort. `Failed` means gpg ran and
+/// `SkippedKeyImport` status means the signing key is unavailable (import
+/// failed / key rotation): the signature was NOT verified, but the checksum
+/// passed, so the caller warns and continues (B7 policy — same treatment as
+/// `SkippedNoGpg`). `Failed` means gpg ran and
 /// explicitly rejected the signature. Any network/HTTP failure fetching
 /// `.sig` is an `Err` — a previous version returned `SkippedNoSig` for
 /// those, which let a MITM drop the `.sig` request and ship an unsigned
@@ -610,6 +741,8 @@ pub fn verify_gpg_signature(
     let sums_path = sums_file.path().to_path_buf();
     let run_verify = || {
         Command::new("gpg")
+            // English stderr regardless of user locale (see import above).
+            .env("LC_ALL", "C")
             .arg("--batch")
             .arg("--verify")
             .arg(&sig_path)
@@ -642,6 +775,19 @@ pub fn verify_gpg_signature(
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let needs_keys = stderr.contains("No public key") || stderr.contains("public key not found");
     if needs_keys && import_nodejs_release_keys() {
+        output = match run_verify() {
+            Ok(o) => o,
+            Err(e) => anyhow::bail!("{}: {}", T("gpg_failed_abort"), e),
+        };
+    }
+
+    // Key-list rotation fallback: the hardcoded list can lag behind a new
+    // Node.js release signing key. Read the actual issuer fingerprint out of
+    // the signature packet and fetch that exact key, then retry once more.
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if (stderr.contains("No public key") || stderr.contains("public key not found"))
+        && import_issuer_keys(&sig_path)
+    {
         output = match run_verify() {
             Ok(o) => o,
             Err(e) => anyhow::bail!("{}: {}", T("gpg_failed_abort"), e),
@@ -715,6 +861,66 @@ pub(crate) static ENV_TESTS_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(
 
 #[cfg(test)]
 mod tests {
+    // ---- B3: JSON-aware mirror listing parser ----
+
+    #[test]
+    fn parse_listing_html_autoindex() {
+        let html = "<html><body><pre><a href=\"v20.20.2/\">v20.20.2/</a><a href=\"v22.0.0/\">v22.0.0/</a></pre></body></html>";
+        let tags = super::parse_listing_body(html);
+        assert!(tags.contains(&"v20.20.2/".to_string()));
+        assert!(tags.contains(&"v22.0.0/".to_string()));
+    }
+
+    #[test]
+    fn parse_listing_json_release_objects() {
+        // npmmirror CDN root index: array of release objects
+        let json = r#"[{"version":"v27.0.0","lts":false},{"version":"v24.18.0","lts":"Krypton"}]"#;
+        let tags = super::parse_listing_body(json);
+        assert_eq!(tags, vec!["v27.0.0/".to_string(), "v24.18.0/".to_string()]);
+    }
+
+    #[test]
+    fn parse_listing_json_file_objects_and_strings() {
+        let json =
+            r#"[{"name":"node-v20.20.2-darwin-arm64.tar.xz","type":"file"},"SHASUMS256.txt"]"#;
+        let tags = super::parse_listing_body(json);
+        assert!(tags.contains(&"node-v20.20.2-darwin-arm64.tar.xz".to_string()));
+        assert!(tags.contains(&"SHASUMS256.txt".to_string()));
+    }
+
+    #[test]
+    fn parse_listing_garbage_is_empty() {
+        assert!(super::parse_listing_body("not a listing").is_empty());
+        assert!(super::parse_listing_body("[broken json").is_empty());
+    }
+
+    // ---- B7: issuer key extraction + rotated key present ----
+
+    #[test]
+    fn parse_issuer_fpr_and_keyid() {
+        let out = ":signature packet: algo 1, keyid 27F5E38D5B0A215F\n\
+                   hashed subpkt 33 len 21 (issuer fpr v4 CC68F5A3106FF448322E48ED27F5E38D5B0A215F)\n\
+                   subpkt 16 len 8 (issuer key ID 27F5E38D5B0A215F)\n";
+        let ids = super::parse_issuer_key_ids(out);
+        assert!(ids.contains(&"CC68F5A3106FF448322E48ED27F5E38D5B0A215F".to_string()));
+        assert!(ids.contains(&"27F5E38D5B0A215F".to_string()));
+        assert_eq!(ids.len(), 2, "dedup + no junk: {ids:?}");
+    }
+
+    #[test]
+    fn parse_issuer_empty_output() {
+        assert!(super::parse_issuer_key_ids("").is_empty());
+        assert!(super::parse_issuer_key_ids("issuer fpr v4 ZZZZ").is_empty());
+    }
+
+    #[test]
+    fn release_key_list_contains_rotated_2026_key() {
+        assert!(
+            super::NODEJS_RELEASE_KEY_IDS.contains(&"CC68F5A3106FF448322E48ED27F5E38D5B0A215F"),
+            "the 2026 rotated release signing key must be in the list (B7)"
+        );
+    }
+
     use super::*;
 
     #[test]

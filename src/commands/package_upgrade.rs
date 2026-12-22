@@ -99,10 +99,23 @@ pub(crate) fn install_latest_package_inner(version: &str, package: &str) -> Resu
         format_t(upgrading_key, std::slice::from_ref(&resolved)).cyan()
     );
     let path_env = prepend_to_path(&version_bin_dir(&version_dir));
-    // First attempt: plain `npm install -g <package>@latest`. Works for
+    // First attempt: plain `npm install -g <package>@<spec>`. Works for
     // yarn/pnpm (they don't replace themselves) and for npm 11+ (whose
     // reify no longer moves its own deps out from under itself).
-    let pkg_spec = format!("{}@latest", package);
+    //
+    // npm@latest may require a newer Node than the target version ships
+    // (npm 12 needs Node >= 22-ish; installing it on Node 20 fails with
+    // EBADENGINE/notsup). Resolve the newest npm whose engines.node accepts
+    // the target Node instead; fall back to @latest if the registry is
+    // unreachable.
+    let pkg_spec = if package == "npm" {
+        match latest_compatible_npm(&resolved) {
+            Some(v) => format!("npm@{}", v),
+            None => "npm@latest".to_string(),
+        }
+    } else {
+        format!("{}@latest", package)
+    };
     let status = Command::new(&npm_path)
         .args(["install", "-g", &pkg_spec])
         .env("PATH", &path_env)
@@ -128,14 +141,7 @@ pub(crate) fn install_latest_package_inner(version: &str, package: &str) -> Resu
         );
         let status = Command::new(&npm_path)
             .args([
-                "exec",
-                "--yes",
-                "npm@latest",
-                "--",
-                "install",
-                "-g",
-                "npm@latest",
-                "--prefix",
+                "exec", "--yes", &pkg_spec, "--", "install", "-g", &pkg_spec, "--prefix",
             ])
             .arg(version_dir.display().to_string())
             .env("PATH", &path_env)
@@ -147,6 +153,62 @@ pub(crate) fn install_latest_package_inner(version: &str, package: &str) -> Resu
         }
     }
     anyhow::bail!(command_failed(failed_key, status));
+}
+
+/// Newest npm release compatible with `node_version` (e.g. "v20.20.2"),
+/// from the registry packument's per-version `engines.node` ranges.
+/// Returns None on any network/parse trouble so the caller can fall back
+/// to `npm@latest` (previous behaviour).
+fn latest_compatible_npm(node_version: &str) -> Option<String> {
+    let client = crate::proxy::build_listing_client();
+    let resp = client.get(format!("{}/npm", NPM_REGISTRY)).send().ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    pick_compatible_npm_version(&json, node_version)
+}
+
+/// Pure selection logic (unit-testable offline): scan `versions`, keep
+/// releases whose engines.node accepts the target Node, pick the highest
+/// stable version.
+fn pick_compatible_npm_version(
+    packument: &serde_json::Value,
+    node_version: &str,
+) -> Option<String> {
+    let versions = packument.get("versions")?.as_object()?;
+    let node_ver = node_version.trim_start_matches('v').to_string();
+    let probe = std::slice::from_ref(&node_ver);
+    let mut best: Option<String> = None;
+    for (ver, meta) in versions {
+        if ver.contains('-') {
+            continue; // skip prereleases
+        }
+        let parts: Vec<u32> = ver.split('.').filter_map(|p| p.parse().ok()).collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let accepts = match meta
+            .get("engines")
+            .and_then(|e| e.get("node"))
+            .and_then(|n| n.as_str())
+        {
+            Some(range) => crate::semver_range::pick_version_for_range(range, probe).is_some(),
+            None => true, // no engines constraint
+        };
+        if !accepts {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .map(|b| crate::utils::compare_semver(ver, b) == std::cmp::Ordering::Greater)
+            .unwrap_or(true);
+        if better {
+            best = Some(ver.clone());
+        }
+    }
+    best
 }
 
 /// Download a prebuilt npm tarball and install it into the version's lib/node_modules.
@@ -475,6 +537,51 @@ pub fn install_latest_pnpm(version: Option<&str>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    // ---- O1: pick newest npm compatible with the target Node ----
+
+    fn packument() -> serde_json::Value {
+        serde_json::json!({
+            "versions": {
+                "10.9.2": { "engines": { "node": "^18.17.0 || >=20.5.0" } },
+                "11.0.0": { "engines": { "node": "^20.17.0 || >=22.9.0" } },
+                "12.2.3": { "engines": { "node": "^22.12.0 || >=24.0.0" } },
+                "12.3.0-beta.1": { "engines": { "node": ">=22" } },
+                "9.0.0": {}
+            }
+        })
+    }
+
+    #[test]
+    fn npm_selection_node20_avoids_incompatible_latest() {
+        let v = super::pick_compatible_npm_version(&packument(), "v20.20.2");
+        assert_eq!(
+            v.as_deref(),
+            Some("11.0.0"),
+            "node 20.20.2 must get 11.x, not 12.x"
+        );
+    }
+
+    #[test]
+    fn npm_selection_node22_gets_newest_stable() {
+        let v = super::pick_compatible_npm_version(&packument(), "v22.12.0");
+        assert_eq!(
+            v.as_deref(),
+            Some("12.2.3"),
+            "prereleases skipped, newest stable wins"
+        );
+    }
+
+    #[test]
+    fn npm_selection_old_node_falls_back_to_oldest_compatible() {
+        let v = super::pick_compatible_npm_version(&packument(), "v18.17.0");
+        assert_eq!(v.as_deref(), Some("10.9.2"));
+    }
+
+    #[test]
+    fn npm_selection_empty_packument_is_none() {
+        assert!(super::pick_compatible_npm_version(&serde_json::json!({}), "v20.0.0").is_none());
+    }
+
     use super::*;
 
     #[test]

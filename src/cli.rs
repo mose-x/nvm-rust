@@ -232,7 +232,11 @@ pub enum Commands {
     },
     /// List locally installed versions
     #[clap(alias = "ls")]
-    List,
+    List {
+        /// Only show LTS versions
+        #[clap(long)]
+        lts: bool,
+    },
     /// List remotely available versions
     #[clap(alias = "ls-remote")]
     Remote {
@@ -268,6 +272,9 @@ pub enum Commands {
         /// Remove nvm and ALL installed Node versions
         #[clap(long)]
         all: bool,
+        /// Skip the confirmation prompt (for scripts / non-interactive use)
+        #[clap(long, short = 'y')]
+        yes: bool,
     },
     /// Show the currently active version
     Current,
@@ -425,6 +432,7 @@ pub enum CacheAction {
     /// List cached files
     List,
     /// Clear all cached files
+    #[clap(alias = "clean")]
     Clear,
 }
 
@@ -835,6 +843,46 @@ pub fn print_command_help(cmd: &str) {
 
 #[cfg(test)]
 mod tests {
+    // ---- B4/B8/O2: CLI surface regressions ----
+
+    #[test]
+    fn ls_accepts_lts_flag() {
+        use clap::Parser;
+        let cli = super::Cli::try_parse_from(["nvm", "ls", "--lts"]).expect("ls --lts must parse");
+        assert!(matches!(
+            cli.command,
+            Some(super::Commands::List { lts: true })
+        ));
+    }
+
+    #[test]
+    fn uninstall_accepts_yes_long_and_short() {
+        use clap::Parser;
+        for argv in [
+            ["nvm", "uninstall", "--all", "--yes"],
+            ["nvm", "uninstall", "--self", "-y"],
+        ] {
+            let cli = super::Cli::try_parse_from(argv).expect("--yes/-y must parse");
+            match cli.command {
+                Some(super::Commands::Uninstall { yes, .. }) => assert!(yes),
+                _ => panic!("expected uninstall"),
+            }
+        }
+    }
+
+    #[test]
+    fn cache_clean_is_alias_for_clear() {
+        use clap::Parser;
+        let cli =
+            super::Cli::try_parse_from(["nvm", "cache", "clean"]).expect("cache clean must parse");
+        assert!(matches!(
+            cli.command,
+            Some(super::Commands::Cache {
+                action: super::CacheAction::Clear
+            })
+        ));
+    }
+
     use super::{intercept_help, HelpAction};
 
     // `intercept_help` decides whether to render i18n help instead of letting
