@@ -39,10 +39,13 @@ fn is_system_bin_ours(user_bin: &std::path::Path, system_bin: &std::path::Path) 
 
 #[cfg(windows)]
 const PENDING_DELETE_SUFFIX: &str = ".pending-delete";
-/// CREATE_NO_WINDOW | DETACHED_PROCESS — the cleanup cmd must never show a
-/// console window to the user.
+/// CREATE_NO_WINDOW only — the cleanup process must never show a console
+/// window, but must KEEP a (hidden) console. `DETACHED_PROCESS` cannot be
+/// combined with CREATE_NO_WINDOW (MSDN) and in practice powershell.exe
+/// started with the combination silently does nothing (verified in a VM:
+/// process spawns, exits without running the script).
 #[cfg(windows)]
-const CLEANUP_SPAWN_FLAGS: u32 = 0x0800_0000 | 0x0000_0008;
+const CLEANUP_SPAWN_FLAGS: u32 = 0x0800_0000;
 
 /// Batch script that waits for `pid` to exit, then deletes `target`
 /// (directory when `is_dir`, single file otherwise) and removes itself.
@@ -529,6 +532,20 @@ mod tests {
             super::CLEANUP_SPAWN_FLAGS & CREATE_NO_WINDOW,
             0,
             "cleanup process must be spawned with CREATE_NO_WINDOW (no console flash)"
+        );
+    }
+
+    // DETACHED_PROCESS must NOT be set: combined with CREATE_NO_WINDOW it is
+    // invalid per MSDN, and a detached powershell.exe silently never runs the
+    // cleanup script (VM-verified). B11 regression.
+    #[cfg(windows)]
+    #[test]
+    fn test_cleanup_spawn_flags_do_not_detach() {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        assert_eq!(
+            super::CLEANUP_SPAWN_FLAGS & DETACHED_PROCESS,
+            0,
+            "DETACHED_PROCESS breaks powershell.exe cleanup (B11)"
         );
     }
 
