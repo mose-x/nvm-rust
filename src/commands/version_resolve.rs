@@ -121,15 +121,26 @@ fn latest_in_major_from_index(major: &str, base_url: &str) -> Result<Option<Stri
 
 /// Newest non-LTS release (`nvm install unstable`).
 pub(crate) fn get_latest_unstable_version(base_url: &str) -> Result<String> {
-    for entry in fetch_index_entries(base_url)? {
-        let is_lts = entry.get("lts").and_then(|v| v.as_str()).is_some();
-        if !is_lts {
-            if let Some(ver) = entry.get("version").and_then(|v| v.as_str()) {
-                return Ok(ver.to_string());
-            }
-        }
+    if let Some(v) = newest_from_index(&fetch_index_entries(base_url)?, true) {
+        return Ok(v);
     }
     anyhow::bail!("{}", T("cannot_determine_latest"))
+}
+
+/// First stable (non-prerelease) version in newest-first index entries;
+/// `exclude_lts` additionally skips LTS-tagged lines (for `unstable`).
+fn newest_from_index(entries: &[serde_json::Value], exclude_lts: bool) -> Option<String> {
+    for entry in entries {
+        let ver = entry.get("version").and_then(|v| v.as_str())?;
+        if ver.contains('-') {
+            continue;
+        }
+        if exclude_lts && entry.get("lts").and_then(|v| v.as_str()).is_some() {
+            continue;
+        }
+        return Some(ver.to_string());
+    }
+    None
 }
 
 /// Fetch and parse `{base}index.json` into its release-object array.
@@ -233,10 +244,8 @@ pub(crate) fn get_latest_version(base_url: &str) -> Result<String> {
         }
     }
     // JSON mirrors have no latest/ symlink dir — index.json is newest-first.
-    for entry in fetch_index_entries(base_url)? {
-        if let Some(ver) = entry.get("version").and_then(|v| v.as_str()) {
-            return Ok(ver.to_string());
-        }
+    if let Some(v) = newest_from_index(&fetch_index_entries(base_url)?, false) {
+        return Ok(v);
     }
     anyhow::bail!("{}", T("cannot_determine_latest"))
 }
@@ -255,7 +264,7 @@ pub(crate) fn get_download_url(version: &str, base_url: &str) -> Result<String> 
 
     // Canonical nodejs.org filename — works on mirrors whose directory
     // listing is unavailable/unparseable; the download itself 404s if wrong.
-    let canonical = format!("node-{}{}", version, suffix);
+    let canonical = format!("node-{}-{}", version, suffix);
     Ok(format!("{}{}", version_dir, canonical))
 }
 
@@ -336,6 +345,38 @@ pub(crate) fn get_iojs_download_url(version: &str, iojs_base_url: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
+    // ---- canonical download URL keeps the dash before the os suffix ----
+
+    #[test]
+    fn download_url_canonical_fallback_has_dash() {
+        let url = super::get_download_url("v20.20.2", "http://127.0.0.1:1/").expect("canonical");
+        assert!(
+            url.contains("node-v20.20.2-"),
+            "canonical filename must be node-<ver>-<os-suffix>: {url}"
+        );
+        assert!(url.ends_with(crate::system::os_suffix()));
+    }
+
+    // ---- index fallback skips prereleases / LTS as requested ----
+
+    #[test]
+    fn newest_from_index_skips_prereleases() {
+        let entries: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"version":"v27.0.0-alpha.0.4.0","lts":false},
+                {"version":"v26.15.1","lts":"Krypton"},
+                {"version":"v25.9.0","lts":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::newest_from_index(&entries, false).as_deref(),
+            Some("v26.15.1")
+        );
+        assert_eq!(
+            super::newest_from_index(&entries, true).as_deref(),
+            Some("v25.9.0")
+        );
+    }
+
     // ---- B5: install aliases resolve via latest/unstable, not literal dirs ----
     // Unroutable base URL: the alias branches must fail with an index/latest
     // fetch error, NEVER the old literal `vnode/` 404 path.

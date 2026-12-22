@@ -256,6 +256,22 @@ pub(crate) fn parse_listing_body(body: &str) -> Vec<String> {
     }
 }
 
+/// Fetch `{u}index.json` as text (mirror-root fallback for JSON CDNs).
+fn fetch_index_json_at(u: &str) -> Result<String> {
+    let client = build_listing_client();
+    let resp = client
+        .get(format!("{}index.json", u))
+        .send()
+        .map_err(|e| anyhow::anyhow!("{}", e))?;
+    if !resp.status().is_success() {
+        anyhow::bail!(
+            "{}",
+            format_t("index_http_error", &[resp.status().to_string()])
+        );
+    }
+    resp.text().map_err(|e| anyhow::anyhow!("{}", e))
+}
+
 pub fn get_tags(u: &str) -> Result<Vec<String>> {
     // Cache hit: return a clone. The Vec is ~600 short strings; cloning is
     // negligible vs. a network fetch + HTML parse. Only successes are cached
@@ -274,24 +290,31 @@ pub fn get_tags(u: &str) -> Result<Vec<String>> {
         )
     })?;
 
-    if !response.status().is_success() {
+    let body = if response.status().is_success() {
+        response.text_with_charset("utf-8").map_err(|e| {
+            anyhow::anyhow!(
+                "{}",
+                format_t("fetch_versions_failed", &[format!("{} ({})", u, e)])
+            )
+        })?
+    } else {
+        String::new()
+    };
+
+    let mut tags = parse_listing_body(&body);
+    // JSON mirrors (npmmirror CDN) serve no directory listing at all — the
+    // root 404s but exposes index.json. Synthesize directory tags from it.
+    if tags.is_empty() {
+        if let Ok(idx_body) = fetch_index_json_at(u) {
+            tags = parse_listing_body(&idx_body);
+        }
+    }
+    if tags.is_empty() {
         anyhow::bail!(
             "{}",
-            format_t(
-                "fetch_versions_failed",
-                &[format!("{} (HTTP {})", u, response.status())]
-            )
+            format_t("fetch_versions_failed", &[format!("{} (no listing)", u)])
         );
     }
-
-    let body = response.text_with_charset("utf-8").map_err(|e| {
-        anyhow::anyhow!(
-            "{}",
-            format_t("fetch_versions_failed", &[format!("{} ({})", u, e)])
-        )
-    })?;
-
-    let tags = parse_listing_body(&body);
     // Cache the successful result (not failures — a transient network error
     // or HTTP non-2xx shouldn't persist for the process lifetime, since the
     // user may retry after fixing connectivity).
