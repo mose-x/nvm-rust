@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="nvm-rust logo" width="180">
+</p>
+
 # nvm-rs
 
 [![中文文档](https://img.shields.io/badge/Documentation-Chinese-brightgreen?style=for-the-badge)](./README.ZH_CN.md)
