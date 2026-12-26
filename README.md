@@ -468,8 +468,7 @@ nvm upgrade --from-mirror https://ghproxy.com/   # prefix GitHub download URLs
 ```
 
 `--from-gitee` switches both the release-info API call and the asset
-download to `gitee.com` (the Gitee repo must be kept in sync manually —
-see the maintainer notes). `--from-mirror` only rewrites the download URL;
+download to `gitee.com`. `--from-mirror` only rewrites the download URL;
 the version check still hits `api.github.com` directly so it works behind
 any raw-file mirror.
 
@@ -563,7 +562,7 @@ language. No edits to `i18n.rs`, `Cargo.toml`, or `build.rs` are needed.
 1. **Create the locale file.** Copy `locales/en.toml` to `locales/xx.toml`
    (where `xx` is the language code, e.g. `jp`, `ca`, `de`) and translate
    every value. The key set must match `en.toml` exactly — `cargo test`
-   enforces this (the `all_locales_have_same_keys_as_en` test fails on drift).
+   enforces this.
 
 2. **Add a `[_meta]` table** at the end of the file (optional but recommended):
 
