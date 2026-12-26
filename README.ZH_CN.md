@@ -445,7 +445,7 @@ nvm upgrade --from-mirror https://ghproxy.com/   # 给 GitHub 下载 URL 加前�
 ```
 
 `--from-gitee` 会同时把发布信息 API 和资源下载都切到 `gitee.com`
-（Gitee 仓库需要手动同步，见维护者说明）。`--from-mirror` 只重写下载
+。`--from-mirror` 只重写下载
 URL；版本检查仍然直接打 `api.github.com`，所以适用于任意 raw 文件镜像。
 
 **API 限频。** GitHub 未鉴权 API 限制为每 IP 每小时 60 次。如果碰到
@@ -535,8 +535,7 @@ nvm lang en-us                    # 英文别名
 
 1. **创建 locale 文件。** 把 `locales/en.toml` 复制为 `locales/xx.toml`
    （`xx` 是语言代码，比如 `jp`、`ca`、`de`），然后把所有 value 翻译过去。
-   键集合必须和 `en.toml` 完全一致 —— `cargo test` 会强制检查（键不一致时
-   `all_locales_have_same_keys_as_en` 测试会失败）。
+   键集合必须和 `en.toml` 完全一致 —— `cargo test` 会强制检查。
 
 2. **在文件末尾加 `[_meta]` 表**（可选但强烈建议）：
 
