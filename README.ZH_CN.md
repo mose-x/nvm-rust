@@ -77,7 +77,7 @@ nvm use 22
 | **Linux aarch64 (glibc)** | ✅ | ✅ | ✅（shell） |
 | **Linux x86_64 (musl/Alpine 静态)** | ✅ | ✅ | ❌（需 bash+coreutils） |
 | **macOS x86_64 / aarch64** | ✅ | ✅ | ✅ |
-| **Windows 原生** | ❌ | ✅ | ❌（用 nvm-windows） |
+| **Windows 原生** | ✅ | ✅ | ❌（用 nvm-windows） |
 | **bash 集成** | ✅ | ✅ | ✅ |
 | **zsh 集成** | ✅ | ✅ | ✅ |
 | **fish 集成** | ✅ | ✅ | ✅ |

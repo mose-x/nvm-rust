@@ -83,7 +83,7 @@ nvm use 22
 | **Linux aarch64 (glibc)** | ✅ | ✅ | ✅ (shell) |
 | **Linux x86_64 (musl/Alpine static)** | ✅ | ✅ | ❌ (needs bash+coreutils) |
 | **macOS x86_64 / aarch64** | ✅ | ✅ | ✅ |
-| **Windows native** | ❌ | ✅ | ❌ (use nvm-windows) |
+| **Windows native** | ✅ | ✅ | ❌ (use nvm-windows) |
 | **bash integration** | ✅ | ✅ | ✅ |
 | **zsh integration** | ✅ | ✅ | ✅ |
 | **fish integration** | ✅ | ✅ | ✅ |
