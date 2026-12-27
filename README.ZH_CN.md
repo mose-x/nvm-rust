@@ -2,9 +2,9 @@
   <img src="assets/logo.png" alt="nvm-rust logo" width="180">
 </p>
 
-# nvm-rs
+# nvm-rust
 
-nvm-rs 是一个用 Rust 编写、高性能且功能丰富的 Node.js 版本管理器 —— [nvm](https://github.com/nvm-sh/nvm) 的 Rust 原生重写。以单一静态二进制交付，亚毫秒级启动，中英双语界面，并具备 15 项 nvm 和 fnm 都没有的独有功能：GPG 签名校验、断点续传、源码编译、离线安装，以及内置 yarn/pnpm/corepack 集成。为现代工作流而生。
+nvm-rust 是一个用 Rust 编写、高性能且功能丰富的 Node.js 版本管理器 —— [nvm](https://github.com/nvm-sh/nvm) 的 Rust 原生重写。以单一静态二进制交付，亚毫秒级启动，中英双语界面，并具备 15 项 nvm 和 fnm 都没有的独有功能：GPG 签名校验、断点续传、源码编译、离线安装，以及内置 yarn/pnpm/corepack 集成。为现代工作流而生。
 
 ## 快速开始
 
@@ -287,7 +287,7 @@ Import-Module "$env:USERPROFILE\.nvm.rust\shell\nvm.psm1"
 
 ### 自动切换
 
-当存在 `.nvmrc` 文件时，nvm-rs 会在进入该目录时自动切换到指定的 Node.js 版本。
+当存在 `.nvmrc` 文件时，nvm-rust 会在进入该目录时自动切换到指定的 Node.js 版本。
 
 ## 基础用法
 
@@ -515,7 +515,7 @@ nvm install 22 --latest-npm --reinstall-packages-from=20  # 同时执行
 
 ### 语言 / 国际化（i18n）
 
-切换显示语言。nvm-rs 内置英文和中文，并支持**零源码改动**添加新语言。
+切换显示语言。nvm-rust 内置英文和中文，并支持**零源码改动**添加新语言。
 
 ```bash
 nvm language                      # 显示当前语言

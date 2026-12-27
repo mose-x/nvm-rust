@@ -1,4 +1,4 @@
-# nvm.sh — Shell integration for nvm-rs
+# nvm.sh — Shell integration for nvm-rust
 # Source this file from your ~/.bashrc, ~/.zshrc, or ~/.profile
 #
 # Usage:

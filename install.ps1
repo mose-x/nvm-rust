@@ -1,4 +1,4 @@
-# nvm-rs PowerShell installer — downloads a pre-built binary from GitHub Releases.
+# nvm-rust PowerShell installer — downloads a pre-built binary from GitHub Releases.
 # No Rust toolchain required.
 #
 # Usage: irm https://raw.githubusercontent.com/mose-x/nvm-rust/main/install.ps1 | iex
@@ -177,7 +177,7 @@ function Install-Completion {
 }
 
 function Main {
-    Write-Info "Installing nvm-rs..."
+    Write-Info "Installing nvm-rust..."
 
     $os = Get-OS
     $arch = Get-Arch
@@ -458,7 +458,7 @@ goto :eof
     Install-Completion -NvmExePath $nvmExePath -NvmDir $nvmDir
 
     Write-Host ""
-    Write-Success "nvm-rs $Version installed successfully!"
+    Write-Success "nvm-rust $Version installed successfully!"
     Write-Host ""
     Write-Info "Open a new terminal (PowerShell/CMD) and run 'nvm' — it is on PATH."
     Write-Host ""
