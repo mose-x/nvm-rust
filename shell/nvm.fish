@@ -1,4 +1,4 @@
-# nvm.fish — Fish shell integration for nvm-rs
+# nvm.fish — Fish shell integration for nvm-rust
 # Place this file in ~/.config/fish/functions/nvm.fish
 # Or add: source /path/to/nvm.fish in ~/.config/fish/config.fish
 
@@ -84,7 +84,7 @@ function nvm --description "Node version manager (nvm-rust)"
             functions -e __nvm_auto_switch
 
         case help ''
-            echo "nvm-rs — Node.js version manager (Fish shell)"
+            echo "nvm-rust — Node.js version manager (Fish shell)"
             echo ""
             echo "Usage: nvm <command> [options]"
             echo ""

@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-# nvm-rs installer script — downloads a pre-built binary from GitHub Releases.
+# nvm-rust installer script — downloads a pre-built binary from GitHub Releases.
 # No Rust toolchain required.
 #
 # Usage: curl -fsSL https://raw.githubusercontent.com/mose-x/nvm-rust/main/install.sh | bash
@@ -349,7 +349,7 @@ clear_quarantine() {
 }
 
 main() {
-    info "Installing nvm-rs..."
+    info "Installing nvm-rust..."
 
     local os=$(detect_os)
     local arch=$(detect_arch)
@@ -545,7 +545,7 @@ main() {
                 echo "$path_line" >> "$shell_profile"
                 ;;
         esac
-        success "Created $shell_profile with nvm-rs config"
+        success "Created $shell_profile with nvm-rust config"
     fi
 
     # Auto-install tab-completion for the current shell.
@@ -565,7 +565,7 @@ main() {
     fi
 
     echo ""
-    success "nvm-rs $version installed successfully!"
+    success "nvm-rust $version installed successfully!"
     echo ""
     # A child process cannot `source` into the parent shell, so we print
     # the exact command for the user to copy-paste. This is the closest

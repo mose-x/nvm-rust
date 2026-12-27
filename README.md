@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="nvm-rust logo" width="180">
 </p>
 
-# nvm-rs
+# nvm-rust
 
 [![中文文档](https://img.shields.io/badge/Documentation-Chinese-brightgreen?style=for-the-badge)](./README.ZH_CN.md)
 
@@ -308,7 +308,7 @@ Import-Module "$env:USERPROFILE\.nvm.rust\shell\nvm.psm1"
 
 ### Auto-switch
 
-When an `.nvmrc` file is present, nvm-rs will automatically switch to the specified Node.js version when you enter that directory.
+When an `.nvmrc` file is present, nvm-rust will automatically switch to the specified Node.js version when you enter that directory.
 
 ## Basic Usage
 
@@ -540,7 +540,7 @@ nvm install 22 --latest-npm --reinstall-packages-from=20  # both
 
 ### Language / i18n
 
-Switch the display language. nvm-rs ships with English and Chinese built in,
+Switch the display language. nvm-rust ships with English and Chinese built in,
 and supports adding new languages with **zero source code changes**.
 
 ```bash
