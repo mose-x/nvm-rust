@@ -94,6 +94,7 @@ pub(crate) const KNOWN_COMMANDS: &[&str] = &[
     "ls-remote",
     "uninstall",
     "remove",
+    "prune",
     "current",
     "dir",
     "alias",
@@ -213,6 +214,12 @@ pub enum Commands {
         /// Skip GPG signature verification of SHASUMS256.txt
         #[clap(long)]
         no_gpg_verify: bool,
+        /// Switch to the version once installed
+        #[clap(long = "use")]
+        use_after_install: bool,
+        /// Do not select a version below this one (e.g. 20, v18.2); env NVM_MIN
+        #[clap(long, value_name = "version")]
+        min: Option<String>,
     },
     /// Switch to a specific Node.js version
     Use {
@@ -254,6 +261,12 @@ pub enum Commands {
         sort: Option<String>,
         /// Page number (1-based, 20 per page)
         page: Option<usize>,
+        /// Show only these categories: alpha,lts,non-lts (default: all but alpha)
+        #[clap(long, value_name = "categories")]
+        only: Option<String>,
+        /// Hide versions below this one (e.g. 20, v18.2); env NVM_MIN
+        #[clap(long, value_name = "version")]
+        min: Option<String>,
     },
     /// Uninstall a specific version
     #[clap(alias = "remove")]
@@ -275,6 +288,18 @@ pub enum Commands {
         /// Skip the confirmation prompt (for scripts / non-interactive use)
         #[clap(long, short = 'y')]
         yes: bool,
+    },
+    /// Remove old installed versions, keeping the latest of each major line
+    Prune {
+        /// Show what would be removed without deleting anything
+        #[clap(long)]
+        dry_run: bool,
+        /// Do not ask for confirmation
+        #[clap(long)]
+        force: bool,
+        /// Keep the latest of each minor line instead of each major
+        #[clap(long)]
+        minor: bool,
     },
     /// Show the currently active version
     Current,
@@ -351,7 +376,11 @@ pub enum Commands {
     /// Show current node/npm version info
     Version,
     /// Show remote node/npm version info
-    VersionRemote,
+    VersionRemote {
+        /// Hide versions below this one (e.g. 20, v18.2); env NVM_MIN
+        #[clap(long, value_name = "version")]
+        min: Option<String>,
+    },
     /// Cache management
     Cache {
         #[clap(subcommand)]
@@ -461,6 +490,7 @@ pub fn print_help() {
             ("nvm install <ver>", "help_desc_install"),
             ("nvm uninstall <ver>", "help_desc_uninstall"),
             ("nvm remove <ver>", "help_desc_remove"),
+            ("nvm prune", "help_desc_prune"),
             ("nvm use <ver>", "help_desc_use"),
             ("nvm list / ls", "help_desc_list"),
             ("nvm remote / ls-remote", "help_desc_remote"),
@@ -535,6 +565,7 @@ pub fn print_root_help() {
             ("list", "help_list_about"),
             ("remote", "help_remote_about"),
             ("uninstall", "help_uninstall_about"),
+            ("prune", "help_prune_about"),
             ("current", "help_current_about"),
             ("dir", "help_dir_about"),
             ("alias", "help_alias_about"),
@@ -593,6 +624,8 @@ pub fn print_command_help(cmd: &str) {
                 ("    --latest-pnpm", "help_install_latest_pnpm"),
                 ("-s, --source", "help_install_source"),
                 ("    --no-gpg-verify", "help_install_no_gpg_verify"),
+                ("    --use", "help_install_use"),
+                ("    --min <version>", "help_min_flag"),
             ],
             &[],
         ),
@@ -617,6 +650,8 @@ pub fn print_command_help(cmd: &str) {
                 ("    --lts-old", "help_remote_lts_old"),
                 ("    --filter <pattern>", "help_remote_filter"),
                 ("    --sort <order>", "help_remote_sort"),
+                ("    --only <categories>", "help_remote_only"),
+                ("    --min <version>", "help_min_flag"),
             ],
             &[],
         ),
@@ -629,6 +664,18 @@ pub fn print_command_help(cmd: &str) {
                 ("    --latest", "help_uninstall_latest"),
                 ("    --all", "help_uninstall_all"),
                 ("    --self", "help_uninstall_self"),
+                ("-y, --yes", "help_uninstall_yes"),
+            ],
+            &[],
+        ),
+        "prune" => render_cmd_help(
+            "help_prune_about",
+            "help_prune_usage",
+            &[],
+            &[
+                ("    --dry-run", "help_prune_dry_run"),
+                ("    --force", "help_prune_force"),
+                ("    --minor", "help_prune_minor"),
             ],
             &[],
         ),
@@ -988,5 +1035,72 @@ mod tests {
     fn unknown_cmd_with_help_flag_is_none() {
         // `nvm bogus --help` — not a known command, let clap handle it.
         assert!(intercept_help(&argv(&["bogus", "--help"])).is_none());
+    }
+}
+
+#[cfg(test)]
+mod new_flags_tests {
+    use clap::Parser;
+
+    #[test]
+    fn install_use_and_min_flags_parse() {
+        let cli = super::Cli::try_parse_from(["nvm", "install", "--use", "--min", "20", "22"])
+            .expect("install --use --min 20 22");
+        match cli.command {
+            Some(super::Commands::Install {
+                use_after_install,
+                min,
+                ..
+            }) => {
+                assert!(use_after_install);
+                assert_eq!(min.as_deref(), Some("20"));
+            }
+            _ => panic!("expected install"),
+        }
+    }
+
+    #[test]
+    fn remote_only_and_min_flags_parse() {
+        let cli = super::Cli::try_parse_from([
+            "nvm",
+            "ls-remote",
+            "--only",
+            "lts,non-lts",
+            "--min=v18.2",
+        ])
+        .expect("ls-remote --only --min");
+        match cli.command {
+            Some(super::Commands::Remote { only, min, .. }) => {
+                assert_eq!(only.as_deref(), Some("lts,non-lts"));
+                assert_eq!(min.as_deref(), Some("v18.2"));
+            }
+            _ => panic!("expected remote"),
+        }
+    }
+
+    #[test]
+    fn version_remote_min_flag_parses() {
+        let cli = super::Cli::try_parse_from(["nvm", "version-remote", "--min", "20"])
+            .expect("version-remote --min");
+        assert!(matches!(
+            cli.command,
+            Some(super::Commands::VersionRemote { min: Some(_) })
+        ));
+    }
+
+    #[test]
+    fn prune_flags_parse() {
+        let cli = super::Cli::try_parse_from(["nvm", "prune", "--dry-run", "--minor", "--force"])
+            .expect("prune flags");
+        match cli.command {
+            Some(super::Commands::Prune {
+                dry_run,
+                force,
+                minor,
+            }) => {
+                assert!(dry_run && force && minor);
+            }
+            _ => panic!("expected prune"),
+        }
     }
 }

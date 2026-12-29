@@ -170,8 +170,8 @@ _nvm_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="install uninstall remove use list ls ls-remote remote current dir which run exec alias unalias mirror auto deactivate unload install-npm install-yarn install-pnpm reinstall-packages version version-remote cache language lang proxy completion corepack migrate upgrade update refresh init doctor help"
-    local options="--lts --latest --lts-newer --lts-old --offline --source --no-gpg-verify --reinstall-packages-from --latest-npm --latest-yarn --latest-pnpm --install-if-missing --save --use-on-cd --filter --sort --page --check --force --from-gitee --from-mirror --rollback --silent"
+    local commands="install uninstall remove prune use list ls ls-remote remote current dir which run exec alias unalias mirror auto deactivate unload install-npm install-yarn install-pnpm reinstall-packages version version-remote cache language lang proxy completion corepack migrate upgrade update refresh init doctor help"
+    local options="--lts --latest --lts-newer --lts-old --offline --source --no-gpg-verify --reinstall-packages-from --latest-npm --latest-yarn --latest-pnpm --install-if-missing --save --use-on-cd --filter --sort --page --check --force --from-gitee --from-mirror --rollback --silent --use --min --only --dry-run --minor --yes"
 
     case "$cur" in
         -*)
@@ -235,6 +235,7 @@ fn build_zsh_script() -> String {
         ("install", "help_install_about"),
         ("uninstall", "help_uninstall_about"),
         ("remove", "help_uninstall_about"),
+        ("prune", "help_prune_about"),
         ("use", "help_use_about"),
         ("list", "help_list_about"),
         ("ls", "help_list_about"),
@@ -285,6 +286,8 @@ fn build_zsh_script() -> String {
         ("--offline", "", "help_install_offline"),
         ("--source", "", "help_install_source"),
         ("--no-gpg-verify", "", "help_install_no_gpg_verify"),
+        ("--use", "", "help_install_use"),
+        ("--min=", ":version:", "help_min_flag"),
         ("--latest-npm", "", "help_install_latest_npm"),
         ("--latest-yarn", "", "help_install_latest_yarn"),
         ("--latest-pnpm", "", "help_install_latest_pnpm"),
@@ -299,6 +302,8 @@ fn build_zsh_script() -> String {
         ("--lts-old", "", "help_remote_lts_old"),
         ("--filter=", ":pattern:", "help_remote_filter"),
         ("--sort=", ":order:(desc asc)", "help_remote_sort"),
+        ("--only=", ":categories:", "help_remote_only"),
+        ("--min=", ":version:", "help_min_flag"),
         ("--page=", ":page:", "help_remote_page_arg"),
     ];
     let use_opts: &[(&str, &str, &str)] = &[
@@ -467,6 +472,7 @@ fn build_fish_script() -> String {
         ("install", "help_install_about"),
         ("uninstall", "help_uninstall_about"),
         ("remove", "help_uninstall_about"),
+        ("prune", "help_prune_about"),
         ("use", "help_use_about"),
         ("list", "help_list_about"),
         ("ls", "help_list_about"),
@@ -558,6 +564,16 @@ fn build_fish_script() -> String {
             "reinstall-packages-from",
             "help_install_reinstall",
         ),
+        (
+            "__fish_seen_subcommand_from install",
+            "use",
+            "help_install_use",
+        ),
+        (
+            "__fish_seen_subcommand_from install",
+            "min",
+            "help_min_flag",
+        ),
     ];
     let remote_cond =
         "__fish_seen_subcommand_from remote; or __fish_seen_subcommand_from ls-remote";
@@ -567,6 +583,8 @@ fn build_fish_script() -> String {
         (remote_cond, "filter", "help_remote_filter"),
         (remote_cond, "sort", "help_remote_sort"),
         (remote_cond, "page", "help_remote_page_arg"),
+        (remote_cond, "only", "help_remote_only"),
+        (remote_cond, "min", "help_min_flag"),
     ];
     let use_opts: &[(&str, &str, &str)] = &[
         (
@@ -706,6 +724,7 @@ $commands = @(
     'install',
     'uninstall',
     'remove',
+    'prune',
     'use',
     'list',
     'ls',
@@ -766,7 +785,13 @@ $options = @(
     '--from-gitee',
     '--from-mirror',
     '--rollback',
-    '--silent'
+    '--silent',
+    '--use',
+    '--min',
+    '--only',
+    '--dry-run',
+    '--minor',
+    '--yes'
 )
 
 Register-ArgumentCompleter -CommandName nvm -Native -ScriptBlock {

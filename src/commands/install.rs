@@ -83,6 +83,8 @@ pub struct InstallConfig {
     pub latest_pnpm: bool,
     pub source: bool,
     pub no_gpg_verify: bool,
+    pub use_after_install: bool,
+    pub min: Option<String>,
 }
 
 /// Resolve what to install. Returns `Ok(None)` when `--lts-newer` short-
@@ -519,6 +521,16 @@ pub fn install(cfg: InstallConfig) -> Result<()> {
         None => return Ok(()), // --lts-newer short-circuited (already installed)
     };
 
+    // --min / NVM_MIN: refuse to select a version below the minimum.
+    if let Some(m) = crate::utils::effective_min(cfg.min.as_deref()) {
+        if crate::utils::version_at_least(&target.target_version, &m) == Some(false) {
+            anyhow::bail!(
+                "{}",
+                format_t("version_below_min", &[target.target_version.clone(), m])
+            );
+        }
+    }
+
     let version_dir = nvm_dir.join(&target.target_version);
 
     // Serialize against other mutating nvm operations (concurrent
@@ -554,6 +566,9 @@ pub fn install(cfg: InstallConfig) -> Result<()> {
                     .yellow()
                     .bold()
             );
+            if cfg.use_after_install {
+                super::use_version(Some(&target.target_version), false, false, false)?;
+            }
             return Ok(());
         }
     }
@@ -597,6 +612,11 @@ pub fn install(cfg: InstallConfig) -> Result<()> {
             .yellow()
             .bold()
     );
+
+    // --use: switch to the freshly installed version.
+    if cfg.use_after_install {
+        super::use_version(Some(&target.target_version), false, false, false)?;
+    }
 
     Ok(())
 }

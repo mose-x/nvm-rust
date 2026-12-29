@@ -92,6 +92,10 @@ nvm use 22
 | **离线安装 `--offline`（用缓存）** | ✅ | ❌ | ❌ |
 | **io.js 安装** | ✅ | ❌ | ✅ |
 | **卸载 `uninstall` / `--lts` / `--latest`** | ✅ | ✅ | ✅（仅指定版本） |
+| **清理旧版本 `prune`** | ✅ | ❌ | ✅（v0.42+） |
+| **安装并切换 `install --use`** | ✅ | ✅ | ❌ |
+| **版本下限 `--min` / `NVM_MIN`** | ✅ | ❌ | ✅（v0.42+） |
+| **版本类别 `--only`（alpha/lts/non-lts）** | ✅ | ❌ | ✅（v0.41+） |
 | **进度条下载** | ✅（indicatif） | ✅ | ✅（curl/wget） |
 | **断点续传** | ✅（HTTP Range + .part） | ❌ | ❌ |
 | **镜像源切换 `mirror`** | ✅（taobao/official/自定义） | ❌（靠 env） | ✅（`NVM_NODEJS_ORG_MIRROR`） |
@@ -354,9 +358,23 @@ nvm uninstall --lts        # 卸载最新 LTS 版本
 nvm uninstall --latest     # 卸载最新已安装版本
 nvm uninstall --self       # 仅卸载 nvm（保留 Node 版本和配置）
 nvm uninstall --all        # 卸载 nvm + 所有 Node 版本 + 配置
+nvm uninstall --all --yes  # 跳过确认（脚本 / CI）
 ```
 
-`--self` 和 `--all` 需要确认（y/N）。
+`--self` 和 `--all` 需要确认（y/N），除非加 `--yes`。
+
+### 清理旧版本（prune）
+
+```bash
+nvm prune                  # 每条主版本线只保留最新
+nvm prune --minor          # 改为每条次版本线保留最新
+nvm prune --dry-run        # 预览将移除哪些版本
+nvm prune --force          # 跳过确认提示
+```
+
+当前激活的版本、以及任何别名（含 `default`）指向的版本都不会被移除。
+预发布版本只有在其正式版也已安装时才会被清理；alpha 版本跳过。
+装有全局 npm 包的版本在删除前会给出警告。
 
 通过安装脚本卸载：
 
@@ -651,18 +669,24 @@ nvm corepack disable          # 禁用当前版本
 | `nvm install [ver] -s / --source` | 从源码编译安装 |
 | `nvm install [ver] --latest-npm` | 安装后升级 npm 到最新 |
 | `nvm install [ver] --reinstall-packages-from=<ver>` | 安装后迁移全局包 |
+| `nvm install [ver] --use` | 安装完成后自动切换到该版本 |
+| `nvm install [ver] --min=<ver>` | 拒绝低于最小值的版本（环境变量 `NVM_MIN`） |
 | `nvm uninstall <ver>` | 卸载已安装的版本 |
 | `nvm uninstall --lts` | 卸载最新 LTS 版本 |
 | `nvm uninstall --latest` | 卸载最新已安装版本 |
 | `nvm uninstall --self` | 仅卸载 nvm（保留 Node 版本和配置） |
 | `nvm uninstall --all` | 卸载 nvm + 所有 Node 版本 + 配置 |
+| `nvm uninstall --yes` / `-y` | 跳过确认提示 |
 | `nvm remove <ver>` | uninstall 的别名 |
+| `nvm prune [--dry-run] [--force] [--minor]` | 清理旧版本，每条线保留最新 |
 | `nvm dir` | 显示 NVM 安装路径和 .nvm.rust 路径 |
 | `nvm use <ver>` | 切换到指定版本 |
 | `nvm use <ver> --install-if-missing` | 切换，未安装时自动安装 |
 | `nvm list` / `ls` | 列出本地版本 |
 | `nvm remote` / `ls-remote` [--lts] | 列出远程版本 |
 | `nvm remote --filter <pattern>` | 过滤远程版本 |
+| `nvm remote --only <cats>` | 类别：alpha,lts,non-lts（默认除 alpha 外全部） |
+| `nvm remote --min <ver>` | 隐藏低于最小值的版本 |
 | `nvm remote --sort asc\|desc` | 排序方式（默认：倒序） |
 | `nvm current` | 显示当前版本 |
 | `nvm which [ver]` | 显示可执行文件路径 |

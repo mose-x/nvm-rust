@@ -252,6 +252,8 @@ pub fn remote_versions(
     filter: Option<&str>,
     sort: Option<&str>,
     page: Option<usize>,
+    only: Option<&str>,
+    min: Option<&str>,
 ) -> Result<()> {
     let config = load_config()?;
     let base_url = get_base_url(&config);
@@ -312,6 +314,17 @@ pub fn remote_versions(
     if let Some(f) = filter {
         let f_lower = f.to_lowercase();
         filtered.retain(|(v, _, _)| v.to_lowercase().contains(&f_lower));
+    }
+
+    // Category filter: by default alpha prereleases are hidden; `--only=`
+    // picks the categories (alpha, lts, non-lts).
+    filtered.retain(|(v, is_lts, _)| {
+        crate::utils::category_selected(only, crate::utils::version_category(v, *is_lts))
+    });
+
+    // --min / NVM_MIN: hide versions below the minimum.
+    if let Some(m) = crate::utils::effective_min(min) {
+        filtered.retain(|(v, _, _)| crate::utils::version_at_least(v, &m).unwrap_or(true));
     }
 
     if filtered.is_empty() {
@@ -407,6 +420,178 @@ pub fn remote_versions(
     println!();
 
     Ok(())
+}
+
+/// `nvm prune` — remove old installed versions, keeping the newest of each
+/// major line (or each minor line with `--minor`).
+///
+/// Safety rules (mirrors nvm-sh): the active version and any version an
+/// alias (including `default`) resolves to are never removed; a prerelease
+/// is only a candidate when its final release is also installed; alphas are
+/// skipped. Global-npm-package holders are flagged before deletion.
+pub fn prune(dry_run: bool, force: bool, minor: bool) -> Result<()> {
+    let installed = get_installed_versions();
+    if installed.is_empty() {
+        println!();
+        println!(
+            "  {} {}",
+            "ℹ".cyan().bold(),
+            T("no_installed_versions").cyan()
+        );
+        return Ok(());
+    }
+
+    // Protected: the active version plus every alias target.
+    let mut protected: Vec<String> = Vec::new();
+    if let Ok(Some(cur)) = get_current_version() {
+        protected.push(cur);
+    }
+    let aliases = crate::config::load_aliases().unwrap_or_default();
+    for name in aliases.aliases.keys() {
+        if let Ok(v) = resolve_alias(name) {
+            if !v.starts_with("system:") {
+                protected.push(v);
+            }
+        }
+    }
+    if let Ok(v) = resolve_alias("default") {
+        if !v.starts_with("system:") {
+            protected.push(v);
+        }
+    }
+
+    let to_remove = prune_plan(&installed, &protected, minor);
+
+    if to_remove.is_empty() {
+        println!();
+        println!("  {} {}", "ℹ".cyan().bold(), T("prune_nothing").cyan());
+        return Ok(());
+    }
+
+    let title = if dry_run {
+        format_t("prune_dry_run", &[to_remove.len().to_string()])
+    } else {
+        format_t("prune_will_remove", &[to_remove.len().to_string()])
+    };
+    println!();
+    println!("  {} {}", "▶".cyan().bold(), title.cyan().bold());
+    let nvm_dir = get_nvm_dir();
+    for v in &to_remove {
+        println!("    {} {}", "×".red().bold(), v.white().bold());
+        if has_global_packages(&nvm_dir.join(v)) {
+            println!(
+                "      {} {}",
+                "⚠".yellow().bold(),
+                format_t("prune_global_warning", std::slice::from_ref(v))
+            );
+        }
+    }
+
+    if dry_run {
+        return Ok(());
+    }
+
+    if !force {
+        print!("{} ", T("prune_confirm"));
+        use std::io::Write;
+        std::io::stdout().flush().ok();
+        let mut input = String::new();
+        std::io::stdin().read_line(&mut input)?;
+        if !input.trim().eq_ignore_ascii_case("y") {
+            println!("{}", T("prune_cancelled"));
+            return Ok(());
+        }
+    }
+
+    let mut removed = 0usize;
+    for v in &to_remove {
+        match uninstall(v) {
+            Ok(()) => removed += 1,
+            Err(e) => eprintln!(
+                "  {} {}",
+                "⚠".yellow().bold(),
+                format_t("prune_failed", &[v.clone(), e.to_string()])
+            ),
+        }
+    }
+    println!();
+    println!(
+        "{} {}",
+        "✓".green().bold(),
+        format_t("prune_done", &[removed.to_string()])
+    );
+    Ok(())
+}
+
+/// Compute what `nvm prune` would remove for a given installed set and the
+/// protected (current + aliased) versions.
+///
+/// * keep the newest version of each major line (each minor line with
+///   `--minor`; v0.x always groups by minor);
+/// * never remove a protected version;
+/// * skip alphas; a prerelease is only a candidate when its final release
+///   is also installed.
+fn prune_plan(installed: &[String], protected: &[String], minor: bool) -> Vec<String> {
+    let key_of = |v: &str| -> Option<(u32, u32)> {
+        let (maj, min_, _) = crate::utils::parse_version_parts(v)?;
+        if minor || maj == 0 {
+            Some((maj, min_))
+        } else {
+            Some((maj, 0))
+        }
+    };
+
+    let mut latest_in_group: std::collections::BTreeMap<(u32, u32), String> =
+        std::collections::BTreeMap::new();
+    for v in installed {
+        if let Some(k) = key_of(v) {
+            let newer = latest_in_group
+                .get(&k)
+                .map(|cur| crate::utils::compare_semver(v, cur) == std::cmp::Ordering::Greater)
+                .unwrap_or(true);
+            if newer {
+                latest_in_group.insert(k, v.clone());
+            }
+        }
+    }
+
+    let mut to_remove: Vec<String> = Vec::new();
+    for v in installed {
+        if protected.contains(v) {
+            continue;
+        }
+        if v.contains("alpha") {
+            continue;
+        }
+        if v.contains('-') {
+            let final_v = v.split('-').next().unwrap_or(v).to_string();
+            if !installed.contains(&final_v) {
+                continue;
+            }
+        }
+        match key_of(v) {
+            Some(k) if latest_in_group.get(&k) == Some(v) => continue,
+            Some(_) => to_remove.push(v.clone()),
+            None => {}
+        }
+    }
+    to_remove.sort_by(|a, b| crate::utils::compare_semver(a, b));
+    to_remove
+}
+
+/// True when the version dir has global packages beyond the bundled
+/// npm/corepack.
+fn has_global_packages(version_dir: &std::path::Path) -> bool {
+    let node_modules = version_dir.join("lib").join("node_modules");
+    if let Ok(rd) = fs::read_dir(&node_modules) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name != "npm" && name != "corepack" {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn cache_dir() -> Result<()> {
@@ -596,5 +781,60 @@ mod tests {
             page_bounds(LIST_PAGE_SIZE + 1, None),
             (1, 2, 0, LIST_PAGE_SIZE)
         );
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::prune_plan;
+
+    fn v(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn prune_keeps_latest_of_each_major() {
+        let installed = v(&["v18.19.0", "v18.20.0", "v20.10.0", "v20.11.0", "v22.1.0"]);
+        let plan = prune_plan(&installed, &[], false);
+        assert_eq!(plan, v(&["v18.19.0", "v20.10.0"]));
+    }
+
+    #[test]
+    fn prune_minor_keeps_latest_of_each_minor() {
+        let installed = v(&["v18.19.0", "v18.19.1", "v18.20.0", "v20.10.0", "v20.10.1"]);
+        let plan = prune_plan(&installed, &[], true);
+        assert_eq!(plan, v(&["v18.19.0", "v20.10.0"]));
+    }
+
+    #[test]
+    fn prune_protects_current_and_aliased() {
+        let installed = v(&["v18.19.0", "v18.20.0", "v20.10.0", "v20.11.0"]);
+        let protected = v(&["v18.19.0", "v20.10.0"]);
+        let plan = prune_plan(&installed, &protected, false);
+        assert!(
+            plan.is_empty(),
+            "protected versions must not be pruned: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn prune_skips_alphas_and_orphan_prereleases() {
+        let installed = v(&["v20.11.0", "v20.10.0", "v22.0.0-rc.1", "v27.0.0-alpha.1"]);
+        let plan = prune_plan(&installed, &[], false);
+        // rc stays only when its final release is installed (v22.0.0 missing → skipped)
+        assert_eq!(plan, v(&["v20.10.0"]));
+    }
+
+    #[test]
+    fn prune_prerelease_eligible_when_final_installed() {
+        let installed = v(&["v22.0.0", "v22.0.0-rc.1"]);
+        let plan = prune_plan(&installed, &[], false);
+        assert_eq!(plan, v(&["v22.0.0-rc.1"]));
+    }
+
+    #[test]
+    fn prune_nothing_when_one_per_line() {
+        let installed = v(&["v18.20.0", "v20.11.0"]);
+        assert!(prune_plan(&installed, &[], false).is_empty());
     }
 }

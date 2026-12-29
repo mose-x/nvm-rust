@@ -7,4 +7,4 @@
 /.stage-*
 
 # Notes (local planning docs, not for commits)
-note/
+note/.DS_Store
