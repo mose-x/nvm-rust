@@ -225,6 +225,14 @@ pub fn use_version_silent(
                     e
                 );
             }
+            // Full Shim mode normally skips the rc rewrite, but an explicit
+            // `--use-on-cd` MUST still install the cd hook into the rc — the
+            // symlink-only path left users with "hook installed" printed and
+            // no hook in their shell config. Idempotent: update_shell_config
+            // strips prior nvm lines before appending.
+            if cd_hook && !silent {
+                update_shell_config(&resolved, true)?;
+            }
             // Check if rc was reverted to old format by an old nvm version
             if let Ok(true) = crate::config::rc_has_version_specific_path() {
                 if let Err(e) = crate::config::migrate_rc_to_shim_mode_with_dir(&nvm_dir) {
