@@ -176,6 +176,72 @@ pub fn is_version_dir_name(name: &str) -> bool {
     false
 }
 
+/// Parse a `--min` value: `20`, `v20`, `18.2`, `v18.2.3`. Missing trailing
+/// components default to 0; anything else is not a valid minimum.
+pub fn parse_min_spec(spec: &str) -> Option<(u32, u32, u32)> {
+    let s = spec.trim().trim_start_matches('v');
+    if s.is_empty() {
+        return None;
+    }
+    let mut parts = s.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    let patch: u32 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// True when `version` is at or above the `min` spec (numeric compare).
+/// Returns None when either side is unparseable.
+pub fn version_at_least(version: &str, min: &str) -> Option<bool> {
+    let min_parts = parse_min_spec(min)?;
+    let ver_parts = parse_version_parts(version)?;
+    Some(ver_parts >= min_parts)
+}
+
+/// Effective min-version: an explicit flag wins over the `NVM_MIN` env var.
+pub fn effective_min(cli: Option<&str>) -> Option<String> {
+    match cli {
+        Some(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+        _ => std::env::var("NVM_MIN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string()),
+    }
+}
+
+/// Version category for `--only=`: alpha | lts | non-lts.
+/// Every version is in exactly one category.
+pub fn version_category(version: &str, is_lts: bool) -> &'static str {
+    if version.contains('-') {
+        "alpha"
+    } else if is_lts {
+        "lts"
+    } else {
+        "non-lts"
+    }
+}
+
+/// Whether a version of `category` passes an `--only=` spec.
+/// Default (no spec): everything except alpha.
+pub fn category_selected(only: Option<&str>, category: &str) -> bool {
+    match only {
+        Some(spec) => spec
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .any(|c| c == category),
+        None => category != "alpha",
+    }
+}
+
 pub fn get_installed_versions() -> Vec<String> {
     let nvm_dir = get_nvm_dir();
     let mut versions: Vec<String> = Vec::new();
@@ -590,5 +656,48 @@ mod tests {
         // (no `v` after the dash) — cover those branches directly.
         assert!(is_version_dir_name("iojs-1.0.0"));
         assert!(is_version_dir_name("io.js-1.0.0"));
+    }
+}
+
+#[cfg(test)]
+mod min_and_category_tests {
+    use super::*;
+
+    #[test]
+    fn min_spec_parses_short_and_full_forms() {
+        assert_eq!(parse_min_spec("20"), Some((20, 0, 0)));
+        assert_eq!(parse_min_spec("v20"), Some((20, 0, 0)));
+        assert_eq!(parse_min_spec("18.2"), Some((18, 2, 0)));
+        assert_eq!(parse_min_spec("v18.2.3"), Some((18, 2, 3)));
+        assert_eq!(parse_min_spec(""), None);
+        assert_eq!(parse_min_spec("abc"), None);
+        assert_eq!(parse_min_spec("1.2.3.4"), None);
+    }
+
+    #[test]
+    fn version_at_least_compares_numerically() {
+        assert_eq!(version_at_least("v20.11.0", "20"), Some(true));
+        assert_eq!(version_at_least("v19.9.0", "20"), Some(false));
+        assert_eq!(version_at_least("v18.2.0", "v18.2"), Some(true));
+        assert_eq!(version_at_least("v18.1.9", "v18.2"), Some(false));
+        assert_eq!(version_at_least("v9.0.0", "10"), Some(false)); // not string compare
+    }
+
+    #[test]
+    fn category_classification_and_selection() {
+        assert_eq!(version_category("v27.0.0-alpha.1", false), "alpha");
+        assert_eq!(version_category("v22.0.0-rc.1", true), "alpha");
+        assert_eq!(version_category("v20.11.0", true), "lts");
+        assert_eq!(version_category("v21.0.0", false), "non-lts");
+
+        // default: everything except alpha
+        assert!(!category_selected(None, "alpha"));
+        assert!(category_selected(None, "lts"));
+        assert!(category_selected(None, "non-lts"));
+        // explicit selection
+        assert!(category_selected(Some("alpha"), "alpha"));
+        assert!(category_selected(Some("lts,non-lts"), "non-lts"));
+        assert!(!category_selected(Some("lts"), "non-lts"));
+        assert!(category_selected(Some(" ALPHA "), "alpha"));
     }
 }

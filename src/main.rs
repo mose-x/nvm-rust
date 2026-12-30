@@ -204,6 +204,8 @@ fn main() -> Result<()> {
                 latest_pnpm,
                 source,
                 no_gpg_verify,
+                use_after_install,
+                min,
             } => commands::install(commands::InstallConfig {
                 version,
                 lts,
@@ -216,6 +218,8 @@ fn main() -> Result<()> {
                 latest_pnpm,
                 source,
                 no_gpg_verify,
+                use_after_install,
+                min,
             }),
             Commands::Use {
                 version,
@@ -230,7 +234,17 @@ fn main() -> Result<()> {
                 filter,
                 sort,
                 page,
-            } => commands::remote_versions(lts, lts_old, filter.as_deref(), sort.as_deref(), page),
+                only,
+                min,
+            } => commands::remote_versions(
+                lts,
+                lts_old,
+                filter.as_deref(),
+                sort.as_deref(),
+                page,
+                only.as_deref(),
+                min.as_deref(),
+            ),
             Commands::Uninstall {
                 version,
                 lts,
@@ -271,7 +285,12 @@ fn main() -> Result<()> {
             Commands::InstallPnpm { version } => commands::install_latest_pnpm(version.as_deref()),
             Commands::ReinstallPackages { from } => commands::reinstall_packages(&from),
             Commands::Version => commands::show_version_info(),
-            Commands::VersionRemote => commands::show_remote_version_info(),
+            Commands::VersionRemote { min } => commands::show_remote_version_info(min.as_deref()),
+            Commands::Prune {
+                dry_run,
+                force,
+                minor,
+            } => commands::prune(dry_run, force, minor),
             Commands::Cache { action } => match action {
                 CacheAction::Dir => commands::cache_dir(),
                 CacheAction::List => commands::cache_list(),

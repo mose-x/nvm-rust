@@ -98,6 +98,10 @@ nvm use 22
 | **Offline install `--offline` (cache only)** | ✅ | ❌ | ❌ |
 | **io.js install** | ✅ | ❌ | ✅ |
 | **Uninstall `uninstall` / `--lts` / `--latest`** | ✅ | ✅ | ✅ (version only) |
+| **Prune old versions `prune`** | ✅ | ❌ | ✅ (v0.42+) |
+| **Install-and-switch `install --use`** | ✅ | ✅ | ❌ |
+| **Version floor `--min` / `NVM_MIN`** | ✅ | ❌ | ✅ (v0.42+) |
+| **Version categories `--only` (alpha/lts/non-lts)** | ✅ | ❌ | ✅ (v0.41+) |
 | **Progress bar download** | ✅ (indicatif) | ✅ | ✅ (curl/wget) |
 | **Resumable download** | ✅ (HTTP Range + .part) | ❌ | ❌ |
 | **Mirror switching `mirror`** | ✅ (taobao/official/custom) | ❌ (via env) | ✅ (`NVM_NODEJS_ORG_MIRROR`) |
@@ -376,9 +380,24 @@ nvm uninstall --lts        # remove latest LTS
 nvm uninstall --latest     # remove latest installed
 nvm uninstall --self       # remove nvm only (keep Node versions & config)
 nvm uninstall --all        # remove nvm + ALL Node versions + config
+nvm uninstall --all --yes  # skip the confirmation (scripts / CI)
 ```
 
-`--self` and `--all` require `y/N` confirmation.
+`--self` and `--all` require `y/N` confirmation unless `--yes` is given.
+
+### Prune old versions
+
+```bash
+nvm prune                  # keep only the newest of each major line
+nvm prune --minor          # keep the newest of each minor line instead
+nvm prune --dry-run        # preview what would be removed
+nvm prune --force          # skip the confirmation prompt
+```
+
+The active version and any version an alias (including `default`) points to
+are never removed. A prerelease is only a candidate when its final release is
+also installed; alphas are skipped. Versions with global npm packages are
+flagged before deletion.
 
 Via install script:
 
@@ -682,18 +701,24 @@ Config files inside `NVM_DIR`:
 | `nvm install [ver] -s / --source` | Compile and install from source |
 | `nvm install [ver] --latest-npm` | Upgrade npm to latest after install |
 | `nvm install [ver] --reinstall-packages-from=<ver>` | Migrate global packages after install |
+| `nvm install [ver] --use` | Switch to the version once installed |
+| `nvm install [ver] --min=<ver>` | Refuse versions below the minimum (env `NVM_MIN`) |
 | `nvm uninstall <ver>` | Remove an installed version |
 | `nvm uninstall --lts` | Uninstall the latest LTS version |
 | `nvm uninstall --latest` | Uninstall the latest installed version |
 | `nvm uninstall --self` | Remove nvm only (keep Node versions & config) |
 | `nvm uninstall --all` | Remove nvm + ALL Node versions + config |
+| `nvm uninstall --yes` / `-y` | Skip the confirmation prompt |
 | `nvm remove <ver>` | Alias for uninstall |
+| `nvm prune [--dry-run] [--force] [--minor]` | Remove old versions, keep newest per line |
 | `nvm dir` | Show NVM installation and .nvm.rust paths |
 | `nvm use <ver>` | Switch to a version |
 | `nvm use <ver> --install-if-missing` | Switch, install if not installed |
 | `nvm list` / `ls` | List local versions |
 | `nvm remote` / `ls-remote` [--lts] | List remote versions |
 | `nvm remote --filter <pattern>` | Filter remote versions |
+| `nvm remote --only <cats>` | Categories: alpha,lts,non-lts (default: all but alpha) |
+| `nvm remote --min <ver>` | Hide versions below the minimum |
 | `nvm remote --sort asc\|desc` | Sort order (default: desc) |
 | `nvm current` | Show current version |
 | `nvm which [ver]` | Path to the binary |

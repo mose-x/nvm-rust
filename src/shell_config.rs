@@ -120,7 +120,12 @@ __nvm_use_on_cd() {
         nvm auto --silent 2>/dev/null
     fi
 }
-PROMPT_COMMAND="__nvm_use_on_cd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+# Guard against re-sourcing the rc file: only add the hook once, so
+# PROMPT_COMMAND does not grow a duplicate entry per `source ~/.bashrc`.
+case ";${PROMPT_COMMAND:-};" in
+    *";__nvm_use_on_cd;"*) ;;
+    *) PROMPT_COMMAND="__nvm_use_on_cd${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac
 "#
         .to_string(),
     }
@@ -1104,6 +1109,25 @@ export PATH="{nvm}/shims:{nvm}/v22.0.0/bin:$PATH"
         assert_eq!(
             content, old_content,
             "rc file must not be modified when nvm_dir is under TMPDIR"
+        );
+    }
+}
+
+#[cfg(test)]
+mod hook_dedupe_tests {
+
+    // P2: re-sourcing the rc file must not add the bash PROMPT_COMMAND hook
+    // twice — the generated hook is guarded by a membership check.
+    #[test]
+    fn bash_cd_hook_is_idempotent_on_resource() {
+        let hook = super::cd_hook_code("bash");
+        assert!(
+            hook.contains(";__nvm_use_on_cd;"),
+            "bash hook must check PROMPT_COMMAND membership before adding: {hook}"
+        );
+        assert!(
+            hook.contains("PROMPT_COMMAND=\"__nvm_use_on_cd"),
+            "hook present"
         );
     }
 }

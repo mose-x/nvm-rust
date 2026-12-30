@@ -152,6 +152,8 @@ pub fn use_version_silent(
                 latest_pnpm: false,
                 source: false,
                 no_gpg_verify: false,
+                use_after_install: false,
+                min: None,
             })?;
             // Check if installation succeeded
             if !nvm_dir.join(&resolved).exists() {
@@ -502,18 +504,35 @@ pub fn show_version_info() -> Result<()> {
     Ok(())
 }
 
-pub fn show_remote_version_info() -> Result<()> {
+pub fn show_remote_version_info(min: Option<&str>) -> Result<()> {
     let config = load_config()?;
     let base_url = get_base_url(&config);
     let tags = get_tags(base_url)?;
+    let min = crate::utils::effective_min(min);
 
     let mut versions: Vec<String> = Vec::new();
     for tag in tags {
         if tag.starts_with("v") && tag.ends_with('/') {
-            versions.push(tag.trim_end_matches('/').to_string());
+            let v = tag.trim_end_matches('/').to_string();
+            // Alphas are hidden by default, same as `ls-remote`.
+            if !crate::utils::category_selected(
+                None,
+                crate::utils::version_category(&v, is_lts_version(&v)),
+            ) {
+                continue;
+            }
+            if let Some(m) = &min {
+                if crate::utils::version_at_least(&v, m) == Some(false) {
+                    continue;
+                }
+            }
+            versions.push(v);
         }
     }
     versions.sort_by(|a, b| crate::utils::compare_semver(b, a));
+    if versions.is_empty() {
+        anyhow::bail!("{}", T("no_versions_found"));
+    }
 
     println!();
     print!("  ");
