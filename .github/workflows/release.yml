@@ -190,6 +190,9 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          # Title the release exactly like its tag (vX.Y.Z) instead of the
+          # auto-generated long form, so every release reads consistently.
+          name: ${{ github.ref_name }}
           files: |
             nvm-*.tar.gz
             nvm-*.zip
